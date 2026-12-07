@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rag-document-parser"
+version = "0.1.0"
+description = "PDF extraction and tariff normalization for RAG pipelines"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["pdfplumber==0.11.9"]
+
+[tool.setuptools]
+packages = ["document_parser"]

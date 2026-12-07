@@ -1,0 +1,83 @@
+"""Extraction rules for the supplied Moldindconbank tariff PDFs."""
+
+import re
+from dataclasses import replace
+from pathlib import Path
+
+from pdfplumber.page import Page as PdfPage
+
+from .core import Cell, Table
+from .pdf import PdfProfile
+from .pdf_notes import extract_note_block
+
+OPERATION = re.compile(r"[AB]\d+[a-z]?", re.IGNORECASE)
+NOTE = re.compile(r"\(\d+\)")
+CURRENCY = re.compile(r"(?<!\w)M\s+D\s+L(?!\w)")
+
+
+def _clean_amount(text: str) -> str:
+    # Apply digit repair only when the currency itself shows the glyph-spacing artifact.
+    if not CURRENCY.search(text):
+        return text
+    text = CURRENCY.sub("MDL", text)
+    return re.sub(
+        r"\b(?:\d ){2,}\d(?= MDL\b)",
+        lambda match: match.group().replace(" ", ""),
+        text,
+    )
+
+
+class MoldindconbankProfile(PdfProfile):
+    def note_block(self, path, page, tables):
+        return extract_note_block(page, tables, "Modul de aplicare a tarifelor, note:")
+
+    def table_settings(self, path: Path) -> dict:
+        if path.name.lower().startswith("tarife-") and "categoria-premium" in path.stem.lower():
+            return {"snap_tolerance": 5, "join_tolerance": 5, "intersection_tolerance": 8}
+        return {}
+
+    def process_table(self, path: Path, page: PdfPage, table: Table) -> Table:
+        if table.bbox and len(table.rows) == 1 and table.bbox[3] <= page.height * 0.1:
+            if any(cell and re.sub(r"\s+", "", cell.text).casefold().startswith("p-public")
+                   for cell in table.rows[0]):
+                return replace(table, kind="header")
+
+        if not path.name.lower().startswith("tarife-"):
+            return table
+
+        codes = {row[0].text.strip() for row in table.rows if row and row[0]}
+        if not any(OPERATION.fullmatch(code) for code in codes):
+            kind = "notes" if any(NOTE.fullmatch(code) for code in codes) else "other"
+            return replace(table, kind=kind)
+
+        rows = tuple(
+            tuple(replace(cell, text=_clean_amount(cell.text)) if cell else None for cell in row)
+            for row in table.rows
+        )
+        rows = self._recover_leading_code(page, table, rows)
+        return replace(table, rows=rows, kind="tariff")
+
+    @staticmethod
+    def _recover_leading_code(page, table, rows):
+        # The first row of a continuation page can have text in an undetected code cell.
+        first = rows[0]
+        if len(rows) < 2 or len(first) < 2 or first[0] is not None or not rows[1]:
+            return rows
+        description = first[1]
+        if table.bbox is None or description is None or description.bbox is None:
+            return rows
+        second_code = rows[1][0]
+        if second_code is None or not OPERATION.fullmatch(second_code.text.strip()):
+            return rows
+        left, right = table.bbox[0], description.bbox[0]
+        top, bottom = description.bbox[1], description.bbox[3]
+        if right <= left:
+            return rows
+        box = (left, top, right, bottom)
+        code = (page.crop(box).extract_text() or "").strip()
+        following = second_code.text.strip()
+        if not OPERATION.fullmatch(code) or code[0] != following[0]:
+            return rows
+        if not (code[1:].isdigit() and following[1:].isdigit() and int(code[1:]) + 1 == int(following[1:])):
+            return rows
+        return ((Cell(code, box, recovered=True), *first[1:]), *rows[1:])
