@@ -5,7 +5,7 @@ import re
 from typing import Iterable
 
 from .core import DocumentPage
-from .table_grid import tariff_header, tariff_pages
+from .table_grid import is_commission_heading, tariff_header, tariff_pages
 
 CODE = re.compile(r"([AB])(\d+)")
 NOTE = re.compile(r"\((\d+)\)")
@@ -30,13 +30,15 @@ class TariffRecord:
     table_id: str
     code: str
     operation: str
-    package: str
-    value: str
+    package: str | None
+    value: str | None
     operation_ref: SourceRef
-    value_ref: SourceRef
-    header_ref: SourceRef
+    value_ref: SourceRef | None
+    header_ref: SourceRef | None
     notes: tuple[TariffNote, ...]
     unresolved_notes: tuple[str, ...]
+    applies_to_packages: tuple[str, ...] = ()
+    section_ref: SourceRef | None = None
 
 
 @dataclass(frozen=True)
@@ -132,22 +134,33 @@ def normalize_tariffs(records: Iterable[DocumentPage]) -> NormalizationResult:
     number = 0
     header_page = None
     headers = ()
+    commission_section = None
     for record, grids in tariff_pages(pages):
         page = record.page
         for index, table in enumerate(page.tables):
-            if table.kind != "tariff":
+            if table.kind not in {"tariff", "commission"}:
                 continue
             grid = grids.get(index)
+            shared = table.kind == "commission"
             if grid is None:
-                warnings.append(f"Стр. {page.number}: не удалось подтвердить связь таблицы с заголовком пакетов.")
+                problem = "не удалось определить три колонки комиссии" if shared else "не удалось подтвердить связь таблицы с заголовком пакетов"
+                warnings.append(f"Стр. {page.number}: {problem}.")
                 continue
             found_headers = tariff_header(table)
             if found_headers:
                 header_page = page.number
                 headers = found_headers[2:]
                 number += 1
+                commission_section = None
             table_id = f"{source}#{number}"
             slots = _grid_slots(grid)
+            if shared:
+                section = next((cell for cell in grid.cells if is_commission_heading(cell.text)), None)
+                if section:
+                    commission_section = SourceRef(page.number, section.bbox)
+                if not headers:
+                    warnings.append(f"Стр. {page.number}: не удалось определить пакеты для общих комиссий.")
+            expected_values = 1 if shared else len(headers)
             codes = [c for c in grid.cells if c.column == 0 and CODE.fullmatch(c.text.strip())]
             represented = {c.text.strip() for c in codes}
             raw_codes = {
@@ -164,20 +177,35 @@ def normalize_tariffs(records: Iterable[DocumentPage]) -> NormalizationResult:
                 found_parts = False
                 for description, values, prefix in _operation_parts(grid, slots, code):
                     found_parts = True
-                    if description is None or len(values) != len(headers) or not all(values):
-                        warnings.append(f"Стр. {page.number}, {label}: не определено описание или значение одного из пакетов.")
+                    description_only = description is not None and description.description_only
+                    if description is None or len(values) != expected_values or (not description_only and not all(values)):
+                        warnings.append(f"Стр. {page.number}, {label}: не определено описание или значение.")
                         continue
                     operation = _line(description.text)
                     if prefix:
                         operation = f"{_line(prefix.text)} — {operation}"
-                    for header, cell in zip(headers, values):
-                        markers = tuple(dict.fromkeys(NOTE.findall(operation + " " + cell.text)))
+                    if description_only:
+                        items = ((None, None),)
+                    elif shared:
+                        items = ((None, values[0]),)
+                    else:
+                        items = zip(headers, values)
+                    for header, cell in items:
+                        markers = tuple(dict.fromkeys(NOTE.findall(operation + (" " + cell.text if cell else ""))))
                         normalized.append(TariffRecord(
-                            source, table_id, label, operation, _line(header.text), _line(cell.text),
-                            SourceRef(page.number, description.bbox),
-                            SourceRef(page.number, cell.bbox), SourceRef(header_page, header.bbox),
-                            tuple(notes[m] for m in markers if m in notes),
-                            tuple(m for m in markers if m not in notes),
+                            source=source,
+                            table_id=f"{table_id}:B" if shared else table_id,
+                            code=label,
+                            operation=operation,
+                            package=_line(header.text) if header else None,
+                            value=_line(cell.text) if cell else None,
+                            operation_ref=SourceRef(page.number, description.bbox),
+                            value_ref=SourceRef(page.number, cell.bbox) if cell else None,
+                            header_ref=SourceRef(header_page, header.bbox) if header else None,
+                            notes=tuple(notes[m] for m in markers if m in notes),
+                            unresolved_notes=tuple(m for m in markers if m not in notes),
+                            applies_to_packages=tuple(_line(h.text) for h in headers) if shared and not description_only else (),
+                            section_ref=commission_section if shared else None,
                         ))
                 if not found_parts:
                     warnings.append(f"Стр. {page.number}, {label}: нет отдельного значения тарифа в сетке.")

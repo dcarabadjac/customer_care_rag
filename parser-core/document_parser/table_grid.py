@@ -1,7 +1,7 @@
 """Logical tariff columns and explicit spans, derived from PDF cell geometry."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 from typing import Iterable
 
@@ -20,6 +20,7 @@ class GridCell:
     text: str
     bbox: Box
     recovered: bool
+    description_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -49,23 +50,26 @@ def _raw_cells(table: Table) -> list[Cell]:
     )
 
 
-def _common_divider(cells, edges):
-    # Some section B layouts widen the description and use one amount
-    # column for all packages. Require repeated, complete geometric evidence.
+def is_commission_heading(text: str) -> bool:
+    return bool(re.match(r"^(?:B\s+)?Comisioane pentru operațiuni\b", " ".join(text.split()), re.IGNORECASE))
+
+
+def _commission_edges(cells, left, right):
+    # Require repeated code, description and amount boundaries.
     samples = Counter()
     for code in cells:
-        if not re.fullmatch(r"B\d+", code.text.strip()) or not _near(code.bbox[0], edges[0]):
+        if not re.fullmatch(r"B\d+", code.text.strip()) or not _near(code.bbox[0], left):
             continue
         split, top = code.bbox[2], code.bbox[1]
         for label in cells:
             x0, label_top, x1, _ = label.bbox
-            if not (_near(x0, split) and _near(label_top, top) and edges[2] + 3 < x1 < edges[-1] - 3):
+            if not (_near(x0, split) and _near(label_top, top) and split + 3 < x1 < right - 3):
                 continue
-            if any(_near(c.bbox[0], x1) and _near(c.bbox[2], edges[-1])
+            if any(_near(c.bbox[0], x1) and _near(c.bbox[2], right)
                    and c.bbox[1] <= top + 1 < c.bbox[3] for c in cells):
                 samples[round(split), round(x1)] += 1
     layout, count = samples.most_common(1)[0] if samples else (None, 0)
-    return layout if count >= 2 else None
+    return (left, *layout, right) if count >= 2 else None
 
 
 def _axis_index(coordinates, value, tolerance=TOLERANCE):
@@ -73,12 +77,8 @@ def _axis_index(coordinates, value, tolerance=TOLERANCE):
     return index if abs(coordinates[index] - value) <= tolerance else None
 
 
-def _build_grid(table: Table, headers: tuple[Cell, ...], note_top=None) -> TableGrid:
-    edges = [headers[0].bbox[0], *(header.bbox[2] for header in headers)]
-    edges[0], edges[-1] = table.bbox[0], table.bbox[2]
-    names = tuple(" ".join(header.text.split()) for header in headers)
-    raw = [c for c in _raw_cells(table) if note_top is None or c.bbox[1] < note_top - TOLERANCE]
-    divider = _common_divider(raw, edges)
+def _build_grid(table: Table, names, edges) -> TableGrid:
+    raw = _raw_cells(table)
     ys = []
     for y in sorted({c.bbox[i] for c in raw for i in (1, 3)}):
         if not ys or abs(y - ys[-1]) > 1:
@@ -91,15 +91,6 @@ def _build_grid(table: Table, headers: tuple[Cell, ...], note_top=None) -> Table
         x0, y0, x1, y1 = source.bbox
         row, end_row = (_axis_index(ys, y, tolerance=1) for y in (y0, y1))
         column, end_column = (_axis_index(edges, x) for x in (x0, x1))
-        if divider is not None:
-            split, amount = divider
-            if _near(x0, amount) and _near(x1, edges[-1]):
-                column, end_column = 2, len(names)
-            elif _near(x0, split) and _near(x1, amount):
-                column, end_column = 1, 2
-            elif _near(x0, edges[0]) and _near(x1, split):
-                column, end_column = 0, 1
-
         if None in (row, end_row, column, end_column) or end_column <= column or end_row <= row:
             warnings.append(f"Ячейка вне логической сетки: {' '.join(source.text.split())[:100]}")
             continue
@@ -110,6 +101,17 @@ def _build_grid(table: Table, headers: tuple[Cell, ...], note_top=None) -> Table
         occupied.update(slots)
         placed.append(GridCell(row, column, end_row - row, end_column - column,
                                source.text, source.bbox, source.recovered))
+    # A full-width description that covers exactly the coded row has no
+    # separate value cells. Keep the physical box for source inspection.
+    operations = {(cell.row, cell.rowspan) for cell in placed
+                  if cell.column == 0 and OPERATION.fullmatch(cell.text.strip())}
+    placed = [
+        replace(cell, colspan=1, description_only=True)
+        if cell.column == 1 and cell.colspan == len(names) - 1
+        and (cell.row, cell.rowspan) in operations
+        else cell
+        for cell in placed
+    ]
     return TableGrid(names, max(0, len(ys) - 1), tuple(placed), tuple(warnings))
 
 
@@ -130,7 +132,15 @@ def tariff_pages(records: Iterable[DocumentPage]):
         page = record.page
         grids = {}
         for index, table in enumerate(page.tables):
-            if table.kind != "tariff" or table.bbox is None:
+            if table.bbox is None:
+                continue
+            if table.kind == "commission":
+                left, _, right, _ = table.bbox
+                edges = _commission_edges(_raw_cells(table), left, right)
+                if edges:
+                    grids[index] = _build_grid(table, ("code", "operation", "commission"), edges)
+                continue
+            if table.kind != "tariff":
                 continue
             headers = tariff_header(table)
             if not headers and previous is not None:
@@ -146,8 +156,8 @@ def tariff_pages(records: Iterable[DocumentPage]):
                 ):
                     headers = candidates
             if headers:
-                block = page.note_block
-                note_top = block.bbox[1] if block and table.bbox[1] <= block.bbox[1] <= table.bbox[3] else None
-                grids[index] = _build_grid(table, headers, note_top)
+                names = tuple(" ".join(header.text.split()) for header in headers)
+                edges = [table.bbox[0], *(header.bbox[2] for header in headers[:-1]), table.bbox[2]]
+                grids[index] = _build_grid(table, names, edges)
                 previous = page.number, table, headers
         yield record, grids

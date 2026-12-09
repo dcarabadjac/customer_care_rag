@@ -9,6 +9,7 @@ from pdfplumber.page import Page as PdfPage
 from .core import Cell, Table
 from .pdf import PdfProfile
 from .pdf_notes import extract_note_block
+from .table_grid import is_commission_heading
 
 OPERATION = re.compile(r"[AB]\d+[a-z]?", re.IGNORECASE)
 NOTE = re.compile(r"\(\d+\)")
@@ -28,8 +29,59 @@ def _clean_amount(text: str) -> str:
 
 
 class MoldindconbankProfile(PdfProfile):
+    def text_page(self, page: PdfPage) -> PdfPage:
+        words = page.extract_words(return_chars=True)
+        drop = set()
+
+        def exclude(word):
+            drop.update(id(char) for char in word["chars"])
+
+        headers = [word for word in words if word["top"] < page.height * 0.12]
+        for word in words:
+            text = word["text"].casefold()
+            if text == "p-public":
+                exclude(word)
+            elif text == "p-" and word["top"] < page.height * 0.12:
+                partner = next((other for other in headers
+                                if other["text"].casefold() == "public"
+                                and abs(other["top"] - word["top"]) <= 20
+                                and abs(other["x0"] - word["x0"]) <= 30), None)
+                if partner:
+                    exclude(word)
+                    exclude(partner)
+
+        return page.filter(lambda obj: id(obj) not in drop) if drop else page
+
     def note_block(self, path, page, tables):
         return extract_note_block(page, tables, "Modul de aplicare a tarifelor, note:")
+
+    def output_tables(self, tables, note_block):
+        for table in tables:
+            if table.kind != "tariff" or table.bbox is None:
+                yield table
+                continue
+            left, top, right, bottom = table.bbox
+            if note_block and top < note_block.bbox[1] <= bottom:
+                bottom = note_block.bbox[1]
+            rows = tuple(
+                row for row in table.rows
+                if any(cell and cell.bbox and cell.bbox[1] < bottom - 3 for cell in row)
+            )
+            section = next((
+                (index, cell.bbox[1]) for index, row in enumerate(rows) for cell in row
+                if cell and cell.bbox and is_commission_heading(cell.text)
+            ), None)
+            if section:
+                index, border = section
+                if index:
+                    yield replace(table, rows=rows[:index], bbox=(left, top, right, border))
+                yield replace(table, kind="commission", rows=rows[index:], bbox=(left, border, right, bottom))
+                continue
+
+            codes = {cell.text.strip()[0].upper() for row in rows for cell in row
+                     if cell and OPERATION.fullmatch(cell.text.strip())}
+            kind = "commission" if codes == {"B"} else table.kind
+            yield replace(table, kind=kind, rows=rows, bbox=(left, top, right, bottom))
 
     def table_settings(self, path: Path) -> dict:
         if path.name.lower().startswith("tarife-") and "categoria-premium" in path.stem.lower():

@@ -1,0 +1,148 @@
+import json
+from collections import Counter
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+from ingestion import prepare_chunks, write_chunks_jsonl
+from pipeline import parse_source
+
+DATA = Path(__file__).resolve().parents[1] / "data"
+
+
+class ChunkPreparationTests(TestCase):
+    def test_sms_text_has_sources_and_respects_character_limit(self):
+        document = parse_source(next(DATA.glob("*SMS*.pdf")))
+        result = prepare_chunks(document, max_chars=300)
+        self.assertTrue(result.chunks)
+        for chunk in result.chunks:
+            self.assertEqual(chunk.metadata["kind"], "text")
+            self.assertEqual(chunk.metadata["source"], document.source)
+            self.assertLessEqual(len(chunk.embedding_text), 300)
+            self.assertEqual(len(chunk.metadata["pages"]), 1)
+
+    def test_premium_b25_is_one_exportable_chunk_with_condition_and_note(self):
+        document = parse_source(next(DATA.glob("*categoria-premium*.pdf")))
+        result = prepare_chunks(document)
+        chunk, = (chunk for chunk in result.chunks if chunk.metadata.get("code") == "B25")
+        self.assertEqual(chunk.metadata["categories"], ["Premium"])
+        self.assertEqual(chunk.metadata["pages"], [2, 3])
+        self.assertIsNone(chunk.metadata["package"])
+        self.assertEqual(len(chunk.metadata["applies_to_packages"]), 4)
+        self.assertIn("excepția plăților", chunk.embedding_text)
+        self.assertIn("Nota (14)", chunk.embedding_text)
+        self.assertEqual(chunk.metadata["notes"][0]["refs"][0]["page"], 3)
+        self.assertFalse(any("Achitarea facturilor și alte plăti" in part.embedding_text
+                             for part in result.chunks if part.metadata["kind"] == "text"))
+        self.assertEqual([part.id for part in result.chunks],
+                         [part.id for part in prepare_chunks(document).chunks])
+        self.assertEqual(max(Counter(part.id for part in result.chunks).values()), 1)
+        with TemporaryDirectory() as folder:
+            output = Path(folder) / "chunks.jsonl"
+            self.assertEqual(write_chunks_jsonl(result.chunks, output), len(result.chunks))
+            with output.open() as stream:
+                rows = list(map(json.loads, stream))
+            row, = (row for row in rows if row["id"] == chunk.id)
+            self.assertEqual(row["metadata"]["value_ref"]["page"], 2)
+
+
+class TextStrategyTests(TestCase):
+    def test_sliding_windows_overlap_and_stay_within_limit(self):
+        from ingestion.text import text_parts
+
+        windows = list(text_parts("alpha beta gamma delta epsilon zeta", "sliding_window", 17, 7))
+        self.assertTrue(all(len(window) <= 17 for window in windows))
+        self.assertEqual(windows[0], "alpha beta gamma")
+        self.assertTrue(windows[1].startswith("gamma "))
+        self.assertTrue(windows[-1].endswith("zeta"))
+
+    def test_sections_respect_numbered_boundaries_and_keep_heading(self):
+        from ingestion.text import text_parts
+
+        text = "1. Condiții\n" + "Serviciul se activează la solicitare. " * 6 + "\n2. Tarife\nTaxa lunară."
+        parts = list(text_parts(text, "section", 60, 0))
+        self.assertTrue(all(len(part) <= 60 for part in parts))
+        self.assertTrue(all(part.startswith("1. Condiții") for part in parts[:-1]))
+        self.assertEqual(parts[-1], "2. Tarife Taxa lunară.")
+
+
+    def test_strategies_keep_tariffs_identical(self):
+        document = parse_source(next(DATA.glob("*categoria-premium*.pdf")))
+        results = [prepare_chunks(document, strategy=strategy, max_chars=200, overlap_chars=40)
+                   for strategy in ("paragraph", "sliding_window", "section")]
+        fixed = [[chunk for chunk in result.chunks if chunk.metadata["kind"] != "text"] for result in results]
+        self.assertEqual(fixed[0], fixed[1])
+        self.assertEqual(fixed[0], fixed[2])
+        for result, strategy in zip(results, ("paragraph", "sliding_window", "section")):
+            self.assertTrue(all(chunk.metadata["strategy"] == strategy
+                                for chunk in result.chunks if chunk.metadata["kind"] == "text"))
+
+
+class ClassificationLabelTests(TestCase):
+    def test_standalone_label_is_removed_before_chunking(self):
+        document = parse_source(next(DATA.glob("*Premium_Exclusiv.pdf")))
+        page = document.pages[15].page
+        self.assertNotIn("P-Public", page.text)
+        self.assertNotIn("P-Public", page.body_text)
+        self.assertIn("NOVA ASSISTANCE", page.body_text)
+        chunks = prepare_chunks(document).chunks
+        self.assertFalse(any("p-public" in chunk.embedding_text.casefold() for chunk in chunks))
+
+    def test_split_label_is_removed_without_losing_contact_text(self):
+        document = parse_source(next(DATA.glob("*SMS*.pdf")))
+        page = document.pages[0].page
+        self.assertNotIn("P-", page.text.split())
+        self.assertNotIn("Public", page.text.split())
+        self.assertIn("Republica Moldova", page.text)
+
+
+class DescriptionOnlyRowTests(TestCase):
+    def test_general_a8_keeps_description_and_has_no_package_values(self):
+        document = parse_source(next(DATA.glob("*categoria-general*.pdf")))
+        grid = document.table_grids[1][0]
+        code = next(cell for cell in grid.cells if cell.text == "A8")
+        cells = [cell for cell in grid.cells if cell.row <= code.row < cell.row + cell.rowspan]
+        self.assertEqual({(cell.column, cell.colspan) for cell in cells}, {(0, 1), (1, 1)})
+        self.assertIn("Condițiile de acordare", next(cell for cell in cells if cell.column == 1).text)
+
+        record, = (r for r in document.tariffs.records if r.code == "A8")
+        self.assertIsNone(record.package)
+        self.assertIsNone(record.value)
+        self.assertIsNone(record.value_ref)
+        self.assertFalse(any("A8:" in warning for warning in document.tariffs.warnings))
+
+        result = prepare_chunks(document)
+        chunk, = (c for c in result.chunks if c.metadata.get("code") == "A8")
+        self.assertIsNone(chunk.metadata["value"])
+        self.assertIn("Condițiile de acordare", chunk.embedding_text)
+        self.assertNotIn("Comision:", chunk.embedding_text)
+
+
+class SharedCommissionTests(TestCase):
+    def test_general_b11_to_b13_share_the_same_commission(self):
+        document = parse_source(next(DATA.glob("*categoria-general*.pdf")))
+        codes = {"B11", "B12", "B13"}
+        records = {record.code: record for record in document.tariffs.records if record.code in codes}
+        self.assertEqual(set(records), codes)
+        self.assertEqual({record.value for record in records.values()}, {"Gratuit"})
+        self.assertEqual(len({record.value_ref for record in records.values()}), 1)
+        self.assertFalse(any(f"{code}:" in warning for code in codes for warning in document.tariffs.warnings))
+
+        grid = document.table_grids[1][1]
+        shared = [cell for cell in grid.cells if cell.column == 2 and cell.bbox == records["B11"].value_ref.bbox]
+        self.assertEqual([(cell.text, cell.rowspan) for cell in shared], [("Gratuit", 3)])
+
+        chunks = [chunk for chunk in prepare_chunks(document).chunks if chunk.metadata.get("code") in codes]
+        self.assertEqual({chunk.metadata["code"] for chunk in chunks}, codes)
+        self.assertTrue(all(chunk.metadata["value"] == "Gratuit" for chunk in chunks))
+
+    def test_explicit_dash_is_preserved_as_a_separate_value(self):
+        from document_parser.core import Cell, Table
+        from document_parser.pdf_geometry import recover_fragmented_cells
+
+        table = Table(
+            rows=((Cell("Gratuit", (0, 0, 50, 10)),), (Cell("-", (0, 10, 50, 20)),)),
+            bbox=(0, 0, 50, 20),
+        )
+        candidate = Cell("Gratuit\n-", (0, 0, 50, 20))
+        self.assertEqual(recover_fragmented_cells(table, [candidate]), table)

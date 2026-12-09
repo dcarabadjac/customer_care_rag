@@ -1,2 +1,0 @@
-# Run from parser-core. Runtime dependencies are declared in pyproject.toml.
-.

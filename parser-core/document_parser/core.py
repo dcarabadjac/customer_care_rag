@@ -43,6 +43,7 @@ class Page:
     tables: tuple[Table, ...] = ()
     layout_text: str | None = None
     note_block: NoteBlock | None = None
+    body_text: str | None = None
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "customer-care-rag"
+version = "0.1.0"
+description = "Customer care RAG pipeline"
+readme = "README.md"
+requires-python = ">=3.10"
+dynamic = ["dependencies"]
+
+[tool.setuptools]
+packages = ["document_parser", "ingestion"]
+py-modules = ["pipeline"]
+package-dir = { document_parser = "parser-core/document_parser" }
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }

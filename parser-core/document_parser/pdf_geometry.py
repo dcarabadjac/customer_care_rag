@@ -28,6 +28,19 @@ def _text(text):
     return " ".join(text.split())
 
 
+def _fills_vertical_box(fragments, box):
+    """Check that detected strips tile the candidate from top to bottom."""
+    edges = sorted((cell.bbox for _, _, cell in fragments), key=lambda bbox: bbox[1])
+    if len(edges) < 2:
+        return False
+    if any(abs(edge[i] - box[i]) > TOLERANCE for edge in edges for i in (0, 2)):
+        return False
+    if abs(edges[0][1] - box[1]) > TOLERANCE or abs(edges[-1][3] - box[3]) > TOLERANCE:
+        return False
+    return all(abs(previous[3] - following[1]) <= TOLERANCE
+               for previous, following in zip(edges, edges[1:]))
+
+
 def recover_fragmented_cells(table, candidates):
     if table.bbox is None:
         return table
@@ -42,7 +55,13 @@ def recover_fragmented_cells(table, candidates):
             if cell and cell.bbox and _inside(cell.bbox, candidate.bbox)
         ]
         content = [item for item in fragments if item[2].text.strip()]
-        if len(content) < 2 or len({r for r, _, _ in content}) != len(content):
+        if not content or len({r for r, _, _ in content}) != len(content):
+            continue
+        if len(content) == 1:
+            if len({r for r, _, _ in fragments}) < 2 or not _fills_vertical_box(fragments, candidate.bbox):
+                continue
+        elif any(_text(cell.text) in {"-", "–", "—"} for _, _, cell in content):
+            # A printed dash is a value. Do not absorb it into another value.
             continue
         if _text(" ".join(cell.text for _, _, cell in content)) != _text(candidate.text):
             continue
