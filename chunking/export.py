@@ -6,7 +6,7 @@ from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from .chunking import Chunk
+from .prepare import Chunk
 
 
 def write_chunks_jsonl(chunks: Iterable[Chunk], output: str | Path) -> int:

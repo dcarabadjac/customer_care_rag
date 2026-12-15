@@ -107,7 +107,38 @@ class MoldindconbankProfile(PdfProfile):
             for row in table.rows
         )
         rows = self._recover_leading_code(page, table, rows)
+        rows = self._mark_section_headings(page, table, rows)
         return replace(table, rows=rows, kind="tariff")
+
+    @staticmethod
+    def _mark_section_headings(page, table, rows):
+        if table.bbox is None:
+            return rows
+        left, _, right, _ = table.bbox
+        width = right - left
+        marked = []
+        for row in rows:
+            items = [(i, cell) for i, cell in enumerate(row) if cell and cell.bbox and cell.text.strip()]
+            if not items or len(items) > 2:
+                marked.append(row)
+                continue
+            index, candidate = items[-1]
+            has_label = len(items) == 2 and items[0][1].text.strip() in {"A", "B"}
+            x0, _, x1, _ = candidate.bbox
+            is_wide = x1 - x0 >= width * 0.75 and abs(x1 - right) <= 3
+            if not is_wide or (len(items) == 2 and not has_label):
+                marked.append(row)
+                continue
+            lines = page.crop(candidate.bbox).extract_text_lines(return_chars=False)
+            centered = bool(lines) and all(
+                abs((line["x0"] + line["x1"]) - (left + right)) <= width * 0.08
+                for line in lines
+            )
+            if has_label or (centered and any(char.isalpha() for char in candidate.text)):
+                candidate = replace(candidate, is_heading=True)
+                row = (*row[:index], candidate, *row[index + 1:])
+            marked.append(row)
+        return tuple(marked)
 
     @staticmethod
     def _recover_leading_code(page, table, rows):

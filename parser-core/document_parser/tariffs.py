@@ -98,7 +98,6 @@ def _operation_parts(grid, slots, code):
     """Yield distinct description/value combinations under one operation number."""
     context = None
     previous = None
-    heading = None
     for row in range(code.row, code.row + code.rowspan):
         description = slots.get((row, 1))
         values = tuple(slots.get((row, column)) for column in range(2, len(grid.columns)))
@@ -109,12 +108,13 @@ def _operation_parts(grid, slots, code):
         if description.colspan > 1 and not any(value and value != description for value in values):
             context = description
             continue
-        if row == code.row and NOTE.sub("", description.text).rstrip(" ▪").endswith(":"):
-            heading = description
+        ends_with_colon = NOTE.sub("", description.text).rstrip(" ▪").endswith(":")
+        if ends_with_colon and (row == code.row or not any(values)):
+            context = description
         if (description, values) == previous:
             continue
         previous = description, values
-        prefix = context or (heading if heading != description else None)
+        prefix = context if context != description else None
         yield description, values, prefix
 
 
@@ -174,12 +174,22 @@ def normalize_tariffs(records: Iterable[DocumentPage]) -> NormalizationResult:
                 warnings.append(f"Стр. {page.number}, {missing}: код операции вне логической сетки.")
             for code in codes:
                 label = code.text.strip()
-                found_parts = False
-                for description, values, prefix in _operation_parts(grid, slots, code):
-                    found_parts = True
+                parts = list(_operation_parts(grid, slots, code))
+                for description, values, prefix in parts:
                     description_only = description is not None and description.description_only
                     if description is None or len(values) != expected_values or (not description_only and not all(values)):
-                        warnings.append(f"Стр. {page.number}, {label}: не определено описание или значение.")
+                        if description is not None and not any(values) and any(
+                            later_description is not None and later_prefix == description
+                            and len(later_values) == expected_values and all(later_values)
+                            for later_description, later_values, later_prefix in parts
+                        ):
+                            warnings.append(
+                                f"Стр. {page.number}, {label}: в строке не найдено значение. "
+                                "Описание предположительно служит заголовком группы и добавлено "
+                                "к тарифным записям из подстрок."
+                            )
+                        else:
+                            warnings.append(f"Стр. {page.number}, {label}: не определено описание или значение.")
                         continue
                     operation = _line(description.text)
                     if prefix:
@@ -207,6 +217,6 @@ def normalize_tariffs(records: Iterable[DocumentPage]) -> NormalizationResult:
                             applies_to_packages=tuple(_line(h.text) for h in headers) if shared and not description_only else (),
                             section_ref=commission_section if shared else None,
                         ))
-                if not found_parts:
+                if not parts:
                     warnings.append(f"Стр. {page.number}, {label}: нет отдельного значения тарифа в сетке.")
     return NormalizationResult(tuple(normalized), tuple(warnings))

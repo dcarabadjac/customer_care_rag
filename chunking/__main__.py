@@ -1,10 +1,10 @@
-"""Export searchable chunks from a directory of PDFs."""
+"""Export searchable chunks from parsed documents."""
 
 import argparse
 import sys
 from pathlib import Path
 
-from pipeline import parse_source
+from pipeline import read_parsed_documents
 
 from . import prepare_chunks, write_chunks_jsonl
 from .text import TEXT_STRATEGIES, validate_text_options
@@ -12,7 +12,7 @@ from .text import TEXT_STRATEGIES, validate_text_options
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", type=Path, default=Path("data"))
+    parser.add_argument("--input", type=Path, default=Path("parsed/documents.jsonl"))
     parser.add_argument("--output", type=Path)
     parser.add_argument("--strategy", choices=TEXT_STRATEGIES, default="paragraph")
     parser.add_argument("--max-chars", type=int, default=1200)
@@ -27,23 +27,31 @@ def main() -> int:
         suffix = "" if args.strategy == "paragraph" else f"-{args.strategy}"
         output = Path(f"parsed/chunks{suffix}.jsonl")
 
-    files = sorted(p for p in args.data.rglob("*") if p.is_file() and p.suffix.lower() == ".pdf")
-    if not files:
-        parser.error(f"В {args.data} нет PDF.")
+    if not args.input.is_file():
+        parser.error(f"Нет {args.input}. Сначала запустите python parser-core/main.py.")
+    if args.input.resolve() == output.resolve():
+        parser.error("Выберите выходной файл, отличный от входного.")
+
+    document_count = 0
 
     def chunks():
-        for path in files:
-            source = path.relative_to(args.data).as_posix()
+        nonlocal document_count
+        for document in read_parsed_documents(args.input):
+            document_count += 1
             result = prepare_chunks(
-                parse_source(path, source=source), strategy=args.strategy,
+                document, strategy=args.strategy,
                 max_chars=args.max_chars, overlap_chars=args.overlap_chars,
             )
             for warning in result.warnings:
-                print(f"{source}: {warning}", file=sys.stderr)
+                print(f"{document.source}: {warning}", file=sys.stderr)
             yield from result.chunks
 
-    count = write_chunks_jsonl(chunks(), output)
-    print(f"PDF: {len(files)} | Чанков: {count} | {output}")
+    try:
+        count = write_chunks_jsonl(chunks(), output)
+    except (OSError, ValueError) as error:
+        print(f"Ошибка подготовки чанков: {error}", file=sys.stderr)
+        return 1
+    print(f"Документов: {document_count} | Чанков: {count} | {output}")
     return 0
 
 

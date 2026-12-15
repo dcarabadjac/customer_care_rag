@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from ingestion import prepare_chunks, write_chunks_jsonl
+from chunking import prepare_chunks, write_chunks_jsonl
 from pipeline import parse_source
 
 DATA = Path(__file__).resolve().parents[1] / "data"
@@ -38,6 +38,14 @@ class ChunkPreparationTests(TestCase):
                          [part.id for part in prepare_chunks(document).chunks])
         self.assertEqual(max(Counter(part.id for part in result.chunks).values()), 1)
         with TemporaryDirectory() as folder:
+            from document_parser.jsonl import document_to_json, read_parsed_documents
+
+            parsed = Path(folder) / "documents.jsonl"
+            parsed.write_text(document_to_json(document) + "\n", encoding="utf-8")
+            restored, = read_parsed_documents(parsed)
+            self.assertEqual(restored, document)
+            self.assertEqual(prepare_chunks(restored), result)
+
             output = Path(folder) / "chunks.jsonl"
             self.assertEqual(write_chunks_jsonl(result.chunks, output), len(result.chunks))
             with output.open() as stream:
@@ -48,7 +56,7 @@ class ChunkPreparationTests(TestCase):
 
 class TextStrategyTests(TestCase):
     def test_sliding_windows_overlap_and_stay_within_limit(self):
-        from ingestion.text import text_parts
+        from chunking.text import text_parts
 
         windows = list(text_parts("alpha beta gamma delta epsilon zeta", "sliding_window", 17, 7))
         self.assertTrue(all(len(window) <= 17 for window in windows))
@@ -57,7 +65,7 @@ class TextStrategyTests(TestCase):
         self.assertTrue(windows[-1].endswith("zeta"))
 
     def test_sections_respect_numbered_boundaries_and_keep_heading(self):
-        from ingestion.text import text_parts
+        from chunking.text import text_parts
 
         text = "1. Condiții\n" + "Serviciul se activează la solicitare. " * 6 + "\n2. Tarife\nTaxa lunară."
         parts = list(text_parts(text, "section", 60, 0))
@@ -146,3 +154,34 @@ class SharedCommissionTests(TestCase):
         )
         candidate = Cell("Gratuit\n-", (0, 0, 50, 20))
         self.assertEqual(recover_fragmented_cells(table, [candidate]), table)
+
+
+class TariffSectionHeadingTests(TestCase):
+    def test_premium_heading_survives_the_column_change(self):
+        document = parse_source(next(DATA.glob("*categoria-premium*.pdf")))
+        grid = document.table_grids[1][0]
+        heading, = (cell for cell in grid.cells if cell.text.startswith("Condițiile de emitere"))
+        self.assertTrue(heading.is_heading)
+        self.assertEqual((heading.column, heading.colspan), (1, 5))
+        self.assertFalse(any("Condițiile de emitere" in warning for warning in grid.warnings))
+        self.assertEqual(len(document.tariffs.records), 164)
+
+
+class TariffSubheadingTests(TestCase):
+    def test_a12_propagates_condition_after_priced_row(self):
+        files = sorted(DATA.glob("*categoria-salarial-pentru-bugetari*.pdf"))
+        files += sorted(DATA.glob("*categoria-social-si-salarial*.pdf"))
+        self.assertEqual(len(files), 2)
+        for path in files:
+            with self.subTest(source=path.name):
+                doc = parse_source(path)
+                records = [r for r in doc.tariffs.records if r.code == "A12"]
+                self.assertEqual([r.value for r in records], ["Gratuit/15 EUR (2)", "Gratuit", "9 000 MDL", "Gratuit"])
+                self.assertTrue(records[0].operation.startswith("Serviciul Airport Security Fast Track"))
+                self.assertTrue(all(record.operation.startswith("Gratuit la achitarea bunurilor/serviciilor")
+                                    for record in records[1:]))
+                warning, = (warning for warning in doc.tariffs.warnings if "A12:" in warning)
+                self.assertIn("предположительно служит заголовком", warning)
+                chunks = [c for c in prepare_chunks(doc).chunks if c.metadata.get("code") == "A12"]
+                self.assertTrue(all("Gratuit la achitarea bunurilor/serviciilor" in chunk.embedding_text
+                                    for chunk in chunks[1:]))

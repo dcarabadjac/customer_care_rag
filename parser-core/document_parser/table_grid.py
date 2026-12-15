@@ -21,6 +21,7 @@ class GridCell:
     bbox: Box
     recovered: bool
     description_only: bool = False
+    is_heading: bool = False
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,13 @@ def _build_grid(table: Table, names, edges) -> TableGrid:
         x0, y0, x1, y1 = source.bbox
         row, end_row = (_axis_index(ys, y, tolerance=1) for y in (y0, y1))
         column, end_column = (_axis_index(edges, x) for x in (x0, x1))
+        if source.is_heading:
+            has_label = any(
+                other.text.strip() in {"A", "B"} and _near(other.bbox[0], edges[0])
+                and _near(other.bbox[1], y0) and _near(other.bbox[3], y1)
+                for other in raw if other != source
+            )
+            column, end_column = int(has_label), len(names)
         if None in (row, end_row, column, end_column) or end_column <= column or end_row <= row:
             warnings.append(f"Ячейка вне логической сетки: {' '.join(source.text.split())[:100]}")
             continue
@@ -100,14 +108,14 @@ def _build_grid(table: Table, names, edges) -> TableGrid:
             continue
         occupied.update(slots)
         placed.append(GridCell(row, column, end_row - row, end_column - column,
-                               source.text, source.bbox, source.recovered))
+                               source.text, source.bbox, source.recovered, is_heading=source.is_heading))
     # A full-width description that covers exactly the coded row has no
     # separate value cells. Keep the physical box for source inspection.
     operations = {(cell.row, cell.rowspan) for cell in placed
                   if cell.column == 0 and OPERATION.fullmatch(cell.text.strip())}
     placed = [
         replace(cell, colspan=1, description_only=True)
-        if cell.column == 1 and cell.colspan == len(names) - 1
+        if not cell.is_heading and cell.column == 1 and cell.colspan == len(names) - 1
         and (cell.row, cell.rowspan) in operations
         else cell
         for cell in placed

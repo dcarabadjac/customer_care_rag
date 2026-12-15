@@ -19,7 +19,7 @@ document = parse_source("data/my-document.pdf", source="moldindconbank/my-docume
 print(len(document.pages), len(document.tariffs.records))
 ```
 
-`parse_source()` применяет профиль Moldindconbank и возвращает страницы, логические таблицы, тарифные записи, предупреждения и ссылки на источники. API самого компонента описан в [README библиотеки](parser-core/README.md). Подготовка чанков выполняется модулем `ingestion`. Индексация и генерация подключаются на следующих этапах.
+`parse_source()` применяет профиль Moldindconbank и возвращает страницы, логические таблицы, тарифные записи, предупреждения и ссылки на источники. API самого компонента описан в [README библиотеки](parser-core/README.md). Подготовка чанков выполняется модулем `chunking`. Индексация и генерация подключаются на следующих этапах.
 
 ## Интеграционный тест
 
@@ -33,23 +33,26 @@ jupyter lab notebooks/01_test_parser.ipynb
 [Первый ноутбук](notebooks/01_test_parser.ipynb) проверяет вызов парсера из основного проекта на условиях SMS-уведомлений и тарифах Premium.
 
 
-## Подготовка чанков
+## Парсинг и подготовка чанков
 
-```python
-from pipeline import parse_source
-from ingestion import prepare_chunks, write_chunks_jsonl
-
-document = parse_source("data/my-document.pdf")
-result = prepare_chunks(document)
-write_chunks_jsonl(result.chunks, "parsed/chunks.jsonl")
-for warning in result.warnings:
-    print(warning)
-```
-
-Для обработки всей папки с PDF:
+Запустите этапы отдельно из корня проекта:
 
 ```bash
-python -m ingestion --data data --output parsed/chunks.jsonl
+python parser-core/main.py
+python -m chunking --input parsed/documents.jsonl --output parsed/chunks.jsonl
+```
+
+Парсер читает PDF и сохраняет два файла. `parsed/pages.jsonl` содержит текст по страницам для ручной проверки. `parsed/documents.jsonl` содержит полный результат по одному документу на строку, включая таблицы, тарифы, примечания, ссылки и предупреждения нормализации. Чанкинг читает только этот полный экспорт. Можно проверить или перенести его перед запуском следующего этапа.
+
+Из Python:
+
+```python
+from pipeline import read_parsed_documents
+from chunking import prepare_chunks, write_chunks_jsonl
+
+documents = read_parsed_documents("parsed/documents.jsonl")
+chunks = (chunk for document in documents for chunk in prepare_chunks(document).chunks)
+write_chunks_jsonl(chunks, "parsed/chunks.jsonl")
 ```
 
 Экспорт содержит `id`, `embedding_text` и `metadata`. Обычный текст собирается по страницам с лимитом 1200 символов по умолчанию. Тарифная запись и её примечания сохраняются целиком. Таблицы сценариев разбиваются по сценариям, перечни услуг — по категориям. Таблица с неизвестной структурой сохраняется одним блоком и сопровождается предупреждением. Предупреждения о пропущенных тарифных строках выводятся при экспорте.
@@ -65,9 +68,9 @@ python -m ingestion --data data --output parsed/chunks.jsonl
 Выбор стратегии применяется к обычному тексту и общим текстовым правилам тарифов. Чанки тарифных записей и таблиц одинаковы во всех вариантах.
 
 ```bash
-python -m ingestion --strategy paragraph
-python -m ingestion --strategy sliding_window --max-chars 1200 --overlap-chars 200
-python -m ingestion --strategy section
+python -m chunking --strategy paragraph
+python -m chunking --strategy sliding_window --max-chars 1200 --overlap-chars 200
+python -m chunking --strategy section
 ```
 
 По умолчанию варианты экспортируются в `parsed/chunks.jsonl`, `parsed/chunks-sliding_window.jsonl` и `parsed/chunks-section.jsonl`. В Python используйте `prepare_chunks(document, strategy="section")`.

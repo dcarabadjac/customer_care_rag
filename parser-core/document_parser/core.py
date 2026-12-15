@@ -12,6 +12,7 @@ class Cell:
     text: str
     bbox: Box | None = None
     recovered: bool = False
+    is_heading: bool = False
 
 
 @dataclass(frozen=True)
