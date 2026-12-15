@@ -1,1 +1,5 @@
 pdfplumber==0.11.9
+langchain-core==1.9.3
+langchain-openai
+langchain-community
+qdrant_client
