@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING
 from .text import text_parts, validate_text_options
 
 if TYPE_CHECKING:
-    from document_parser.core import Table
-    from document_parser.pipeline import ParsedDocument
-    from document_parser.tariffs import TariffRecord
+    from parser_core.core import Table
+    from parser_core.pipeline import ParsedDocument
+    from parser_core.tariffs import TariffRecord
 
 
 @dataclass(frozen=True)

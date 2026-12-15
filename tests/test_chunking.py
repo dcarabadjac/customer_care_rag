@@ -38,7 +38,7 @@ class ChunkPreparationTests(TestCase):
                          [part.id for part in prepare_chunks(document).chunks])
         self.assertEqual(max(Counter(part.id for part in result.chunks).values()), 1)
         with TemporaryDirectory() as folder:
-            from document_parser.jsonl import document_to_json, read_parsed_documents
+            from parser_core.jsonl import document_to_json, read_parsed_documents
 
             parsed = Path(folder) / "documents.jsonl"
             parsed.write_text(document_to_json(document) + "\n", encoding="utf-8")
@@ -145,8 +145,8 @@ class SharedCommissionTests(TestCase):
         self.assertTrue(all(chunk.metadata["value"] == "Gratuit" for chunk in chunks))
 
     def test_explicit_dash_is_preserved_as_a_separate_value(self):
-        from document_parser.core import Cell, Table
-        from document_parser.pdf_geometry import recover_fragmented_cells
+        from parser_core.core import Cell, Table
+        from parser_core.pdf_geometry import recover_fragmented_cells
 
         table = Table(
             rows=((Cell("Gratuit", (0, 0, 50, 10)),), (Cell("-", (0, 10, 50, 20)),)),

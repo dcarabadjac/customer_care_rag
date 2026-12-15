@@ -1,6 +1,6 @@
 # Парсер PDF
 
-`parser-core` извлекает текст, таблицы и примечания из PDF. Для тарифов Moldindconbank он дополнительно формирует записи об операциях, пакетах и комиссиях. У каждой извлечённой страницы сохраняется идентификатор исходного документа, а у ячеек и тарифных значений — координаты для сверки с PDF.
+`parser_core` извлекает текст, таблицы и примечания из PDF. Для тарифов Moldindconbank он дополнительно формирует записи об операциях, пакетах и комиссиях. У каждой извлечённой страницы сохраняется идентификатор исходного документа, а у ячеек и тарифных значений — координаты для сверки с PDF.
 
 ## Правила парсинга
 
@@ -56,11 +56,11 @@
 
 Требуется Python 3.10+ и `pdfplumber==0.11.9`. Основной проект загружает модуль из этой папки через `pipeline.parse_source`. Команды запуска приведены в [README проекта](../README.md).
 
-Для прямого вызова из папки `parser-core`:
+Для прямого вызова из корня проекта:
 
 ```python
-from document_parser import DocumentParser, PdfParser, parse_document
-from document_parser.moldindconbank import MoldindconbankProfile
+from parser_core import DocumentParser, PdfParser, parse_document
+from parser_core.moldindconbank import MoldindconbankProfile
 
 parser = DocumentParser([PdfParser(MoldindconbankProfile())])
 document = parse_document("/path/to/tariff.pdf", parser=parser, source="tariffs/premium")
@@ -73,7 +73,7 @@ document = parse_document("/path/to/tariff.pdf", parser=parser, source="tariffs/
 Из корня проекта выполните:
 
 ```bash
-python parser-core/main.py
+python -m parser_core
 ```
 
 Скрипт читает PDF из `data/` и сохраняет два файла:

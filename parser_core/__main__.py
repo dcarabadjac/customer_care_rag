@@ -6,9 +6,9 @@ import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from document_parser import DocumentParser, ParsedDocument, PdfParser, parse_document
-from document_parser.jsonl import document_to_json
-from document_parser.moldindconbank import MoldindconbankProfile
+from . import DocumentParser, ParsedDocument, PdfParser, parse_document
+from .jsonl import document_to_json
+from .moldindconbank import MoldindconbankProfile
 
 ROOT = Path(__file__).resolve().parent.parent
 

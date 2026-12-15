@@ -11,9 +11,8 @@ requires-python = ">=3.10"
 dynamic = ["dependencies"]
 
 [tool.setuptools]
-packages = ["document_parser", "chunking"]
+packages = ["parser_core", "chunking"]
 py-modules = ["pipeline"]
-package-dir = { document_parser = "parser-core/document_parser" }
 
 [tool.setuptools.dynamic]
 dependencies = { file = ["requirements.txt"] }

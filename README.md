@@ -1,6 +1,8 @@
 # Customer Care RAG
 
-Customer Care RAG — основной проект. Он подключает отдельные библиотеки для этапов RAG. Первый компонент — [parser-core](parser-core/), библиотека извлечения текста из PDF и нормализации тарифных таблиц.
+Customer Care RAG — основной проект. Он подключает отдельные библиотеки для этапов RAG. Первый компонент — [parser_core](parser_core/), библиотека извлечения текста из PDF и нормализации тарифных таблиц.
+
+Оба компонента — плоские Python-пакеты с общей конфигурацией проекта. `parser_core/` собирает результат парсинга, [`chunking/`](chunking/README.md) готовит поисковые чанки.
 
 ## Запуск из исходников
 
@@ -19,7 +21,7 @@ document = parse_source("data/my-document.pdf", source="moldindconbank/my-docume
 print(len(document.pages), len(document.tariffs.records))
 ```
 
-`parse_source()` применяет профиль Moldindconbank и возвращает страницы, логические таблицы, тарифные записи, предупреждения и ссылки на источники. API самого компонента описан в [README библиотеки](parser-core/README.md). Подготовка чанков выполняется модулем `chunking`. Индексация и генерация подключаются на следующих этапах.
+`parse_source()` применяет профиль Moldindconbank и возвращает страницы, логические таблицы, тарифные записи, предупреждения и ссылки на источники. API самого компонента описан в [README библиотеки](parser_core/README.md). Подготовка чанков выполняется модулем `chunking`. Индексация и генерация подключаются на следующих этапах.
 
 ## Интеграционный тест
 
@@ -38,7 +40,7 @@ jupyter lab notebooks/01_test_parser.ipynb
 Запустите этапы отдельно из корня проекта:
 
 ```bash
-python parser-core/main.py
+python -m parser_core
 python -m chunking --input parsed/documents.jsonl --output parsed/chunks.jsonl
 ```
 
