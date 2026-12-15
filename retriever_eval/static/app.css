@@ -36,6 +36,12 @@ h1 { margin: 0; font-family: Georgia, serif; font-size: clamp(2rem, 4vw, 3.4rem)
 .miss-group p { margin: .4rem 0 0; }
 .miss-ids { list-style: none; display: flex; flex-wrap: wrap; gap: .35rem; margin: .45rem 0 0; padding: 0; }
 .miss-ids code { display: block; padding: .23rem .4rem; border: 1px solid var(--border); border-radius: .35rem; background: var(--paper); }
+.rrf-controls { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: .7rem; margin-top: 1rem; max-width: 37rem; }
+.rrf-controls input { display: block; width: 100%; height: 38px; margin-top: .26rem; padding: 0 .6rem; border: 1px solid var(--border); border-radius: .45rem; background: var(--panel); }
+#rrf-chart svg { display: block; width: 100%; max-width: 850px; height: auto; }
+.rrf-legend { display: flex; flex-wrap: wrap; gap: .4rem 1rem; padding: 0; list-style: none; font-size: .86rem; }
+.rrf-legend li { display: flex; gap: .4rem; align-items: center; }
+.rrf-legend svg { width: 18px !important; height: 10px !important; }
 .workspace { min-width: 0; display: grid; gap: 1rem; }
 .panel { background: var(--panel); border: 1px solid var(--border); border-radius: .85rem; padding: 1.05rem 1.15rem; min-width: 0; }
 .sidebar { position: sticky; top: 1rem; }
@@ -59,11 +65,13 @@ fieldset { margin: 0; padding: 0; border: 0; }
 input[type="checkbox"] { accent-color: var(--green); }
 .run-bar { margin-top: 1rem; display: flex; align-items: end; justify-content: space-between; gap: .7rem; flex-wrap: wrap; }
 .method { min-width: 180px; }
+#question-rrf-k { display: block; width: 7rem; height: 38px; margin-top: .26rem; padding: 0 .6rem; border: 1px solid var(--border); border-radius: .45rem; background: var(--panel); }
 .actions { display: flex; gap: .45rem; flex-wrap: wrap; }
 .actions button { border-radius: .45rem; border: 1px solid #c8d2c9; background: var(--panel); padding: .54rem .75rem; font-size: .87rem; font-weight: 650; min-height: 38px; }
 .actions .primary { background: var(--green); border-color: var(--green); color: white; }
 .actions button:disabled { opacity: .45; cursor: default; }
 .status { margin: 0; border: 1px solid var(--border); border-radius: .45rem; padding: .7rem; background: var(--light-green); font-size: .9rem; }
+.status { overflow-wrap: anywhere; white-space: pre-line; }
 .error { color: #9a3023; }
 details { border-top: 1px solid var(--border); padding: .7rem 0 0; }
 summary { font-weight: 650; font-size: .87rem; }

@@ -3,8 +3,19 @@
 const elements = Object.fromEntries(
   Array.from(document.querySelectorAll("[id]"), node => [node.id, node])
 );
-const state = { cases: [], selected: null, running: false, controller: null, batch: null, view: "questions", hasSummary: false };
-const methods = { hybrid: "Гибридный · RRF", semantic: "Векторный", bm25: "BM25" };
+const state = { cases: [], selected: null, running: false, controller: null, batch: null, view: "questions", hasSummary: false, reference: null };
+const methods = {
+  hybrid: "Гибридный · RRF",
+  hybrid_romanian: "Гибридный · нормализация RO",
+  hybrid_llm_expanded: "Гибридный · LLM-расширение вопроса",
+  hybrid_stanza_llm: "Гибридный · Stanza + LLM",
+  semantic: "Векторный",
+  bm25: "BM25",
+  bm25_romanian: "BM25 · нормализация RO",
+  bm25_llm_expanded: "BM25 · LLM-расширение вопроса",
+  bm25_stanza_llm: "BM25 · Stanza + LLM",
+};
+const hybridMethods = ["hybrid", "hybrid_romanian", "hybrid_llm_expanded", "hybrid_stanza_llm"];
 const kinds = { text: "Текст", tariff: "Тариф", table: "Таблица" };
 const number = new Intl.NumberFormat("ru", { maximumFractionDigits: 3 });
 const percent = new Intl.NumberFormat("ru", { style: "percent", maximumFractionDigits: 1 });
@@ -38,9 +49,16 @@ function strategies() {
 
 function controls() {
   const selected = strategies().length > 0;
+  const useRrfK = state.view === "questions" && hybridMethods.includes(elements.method.value);
+  const rrfInput = elements["question-rrf-k"];
+  elements["question-rrf-setting"].hidden = !useRrfK;
+  rrfInput.disabled = state.running || !useRrfK || !state.cases.length;
   elements.run.disabled = state.running || !state.selected || !selected;
   elements.batch.disabled = state.running || !filtered().length || !selected;
   elements["run-all"].disabled = state.running || !state.cases.length || !selected;
+  elements["run-rrf"].disabled = state.running || !state.cases.length || !selected;
+  elements["rrf-values"].disabled = state.running;
+  elements["rrf-language"].disabled = state.running;
   elements.stop.hidden = !state.running;
   for (const input of elements.strategies.querySelectorAll("input")) input.disabled = state.running;
   elements.method.disabled = state.running;
@@ -50,16 +68,26 @@ function controls() {
 
 function changeView(view) {
   state.view = view;
+  const questions = view === "questions";
   const statistics = view === "statistics";
-  elements["question-view"].setAttribute("aria-pressed", String(!statistics));
+  const rrf = view === "rrf";
+  elements["question-view"].setAttribute("aria-pressed", String(questions));
   elements["statistics-view"].setAttribute("aria-pressed", String(statistics));
-  elements.workbench.classList.toggle("statistics-mode", statistics);
+  elements["rrf-view"].setAttribute("aria-pressed", String(rrf));
+  elements.workbench.classList.toggle("statistics-mode", !questions);
   for (const id of ["sidebar", "selected-panel", "result-panel", "run", "batch"]) {
-    elements[id].hidden = statistics;
+    elements[id].hidden = !questions;
   }
-  elements.summary.hidden = statistics || !state.hasSummary;
+  elements.summary.hidden = !questions || !state.hasSummary;
   elements.statistics.hidden = !statistics;
   elements["run-all"].hidden = !statistics;
+  elements["rrf-panel"].hidden = !rrf;
+  elements["run-rrf"].hidden = !rrf;
+  for (const option of elements.method.options) {
+    option.disabled = rrf && !hybridMethods.includes(option.value);
+  }
+  if (rrf && !hybridMethods.includes(elements.method.value)) elements.method.value = "hybrid";
+  controls();
 }
 
 function status(message, error = false) {
@@ -98,6 +126,18 @@ function reference(caseData) {
     for (const chunk of chunks) {
       group.append(node("p", `Стр. ${chunk.pages.join(", ")} · ${chunk.id}`, "chunk-source"));
       group.append(node("pre", chunk.text));
+      if (chunk.normalized_text !== undefined) {
+        group.append(node("p", `Эталонный чанк после нормализации ${caseData.normalization_label}`, "chunk-source"));
+        const text = node("pre");
+        const queryTokens = new Set((caseData.normalized_question || "").split(/\s+/).filter(Boolean));
+        const tokens = (chunk.normalized_text || "").split(/\s+/).filter(Boolean);
+        if (!tokens.length) text.textContent = "Нет токенов";
+        tokens.forEach((token, index) => {
+          if (index) text.append(document.createTextNode(" "));
+          text.append(queryTokens.has(token) ? node("mark", token) : document.createTextNode(token));
+        });
+        group.append(text);
+      }
     }
     elements.expected.append(group);
   }
@@ -107,6 +147,7 @@ function reference(caseData) {
 async function selectQuestion(id) {
   if (state.running) return;
   state.selected = id;
+  state.reference = null;
   elements["selected-id"].textContent = id;
   elements["question-text"].textContent = state.cases.find(item => item.id === id).question;
   elements.source.textContent = "";
@@ -122,19 +163,23 @@ async function selectQuestion(id) {
   showList();
   elements.questions.querySelector('[aria-current="true"]')?.focus({ preventScroll: true });
   try {
-    const caseData = await request(`/api/cases/${id}`);
-    if (state.selected === id) reference(caseData);
+    const method = elements.method.value;
+    const caseData = await request(`/api/cases/${id}?method=${encodeURIComponent(method)}`);
+    if (state.selected === id && elements.method.value === method) {
+      state.reference = caseData;
+      reference(caseData);
+    }
   } catch (error) {
     if (state.selected === id) status(error.message, true);
   }
 }
 
-async function search(id, strategy, method, model, dimensions, signal) {
+async function search(id, strategy, method, model, dimensions, signal, rrfK) {
   try {
     const data = await request("/api/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, strategy, method, embedding_model: model, dimensions }),
+      body: JSON.stringify({ id, strategy, method, embedding_model: model, dimensions, rrf_k: rrfK }),
       signal,
     });
     return { strategy, ...data };
@@ -144,7 +189,7 @@ async function search(id, strategy, method, model, dimensions, signal) {
   }
 }
 
-function showResult(result) {
+function showResult(result, questionId, method) {
   const group = node("article", null, "result-group");
   group.append(node("h3", result.strategy));
   if (result.collection) group.append(node("p", result.collection, "chunk-source"));
@@ -153,12 +198,20 @@ function showResult(result) {
     return group;
   }
   const { metrics } = result;
+  if (result.expanded_question) {
+    group.append(node("p", "Вопрос после обработки LLM", "chunk-source"));
+    group.append(node("pre", result.expanded_question));
+  }
   group.append(node("p",
-    `Hit@5: ${metrics.hit ? "да" : "нет"} · Hit@10: ${metrics.hit_at_10 ? "да" : "нет"} · Первый ранг: ${metrics.first_rank ?? "—"} · Покрытие топ‑5: ${metrics.complete ? "полное" : "неполное"}`,
+    `Hit@5: ${metrics.hit ? "да" : "нет"} · Hit@10: ${metrics.hit_at_10 ? "да" : "нет"} · Ранг подходящего чанка: ${metrics.first_rank ?? "вне топ‑10"} · Покрытие топ‑5: ${metrics.complete ? "полное" : "неполное"}`,
     "muted"
   ));
   if (metrics.missing_evidence_ids.length) {
     group.append(node("p", `Не найдено доказательств: ${metrics.missing_evidence_ids.join(", ")}.`, "muted"));
+  }
+  if (result.normalized_question !== undefined) {
+    group.append(node("p", "Вопрос после нормализации", "chunk-source"));
+    group.append(node("pre", result.normalized_question || "Нет токенов"));
   }
   if (!result.hits.length) group.append(node("p", "Выдача пуста.", "muted"));
   result.hits.forEach((hit, index) => {
@@ -170,6 +223,10 @@ function showResult(result) {
     item.append(node("p", `${metadata.source} · стр. ${metadata.pages.join(", ")}`, "chunk-source"));
     item.append(node("p", id, "chunk-source"));
     item.append(node("pre", text));
+    if (hit.normalized_text !== undefined) {
+      item.append(node("p", "Чанк после нормализации", "chunk-source"));
+      item.append(node("pre", hit.normalized_text || "Нет токенов"));
+    }
     group.append(item);
   });
   return group;
@@ -177,7 +234,12 @@ function showResult(result) {
 
 function showResults(id, method, model, results) {
   elements["results-method"].textContent = `${id} · ${methods[method]} · ${model}`;
-  elements.results.replaceChildren(...results.map(showResult));
+  elements.results.replaceChildren(...results.map(result => showResult(result, id, method)));
+  const normalized = results.find(result => result.normalized_question !== undefined);
+  if (state.reference && id === state.selected && method === elements.method.value && normalized) {
+    state.reference.normalized_question = normalized.normalized_question;
+    reference(state.reference);
+  }
 }
 
 function startBatch(method, model, selected) {
@@ -284,7 +346,11 @@ async function run(scope) {
   const method = elements.method.value;
   const model = elements["embedding-model"].value;
   const dimensions = Number(elements.dimensions.value);
-  const modelLabel = `${model} (${dimensions})`;
+  const input = elements["question-rrf-k"];
+  const useRrfK = !fullRun && hybridMethods.includes(method);
+  if (useRrfK && !input.reportValidity()) return;
+  const rrfK = useRrfK ? input.valueAsNumber : undefined;
+  const modelLabel = `${model} (${dimensions})${useRrfK ? ` · rrf_k = ${rrfK}` : ""}`;
   const totals = Object.fromEntries(selected.map(strategy => [
     strategy, { ok: 0, errors: 0, hit: 0, hitAt10: 0, rr: 0, complete: 0, misses: [] },
   ]));
@@ -299,7 +365,7 @@ async function run(scope) {
   if (batch || fullRun) showSummary(totals, processed, items.length, method, modelLabel, fullRun);
   try {
     for (const item of items) {
-      const results = await Promise.all(selected.map(strategy => search(item.id, strategy, method, model, dimensions, signal)));
+      const results = await Promise.all(selected.map(strategy => search(item.id, strategy, method, model, dimensions, signal, rrfK)));
       if (batch) recordBatchResult(item, results);
       if (!fullRun && (!batch || item.id === state.selected)) showResults(item.id, method, modelLabel, results);
       processed += 1;
@@ -320,10 +386,11 @@ async function run(scope) {
       allFailed = processed === 1 && results.every(result => result.error);
       if (allFailed) {
         if (!fullRun) showResults(item.id, method, modelLabel, results);
+        status(results.map(result => `${result.strategy} · ${result.error}`).join("\n"), true);
         break;
       }
     }
-    status(allFailed ? "Поиск недоступен для выбранных стратегий. Проверьте доступность коллекций в Qdrant." : "", allFailed);
+    if (!allFailed) status("");
   } catch (error) {
     status(signal.aborted ? `Прогон остановлен. Обработано вопросов: ${processed}.` : error.message, !signal.aborted);
   } finally {
@@ -333,9 +400,169 @@ async function run(scope) {
   }
 }
 
+function svgNode(tag, attributes, label) {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  if (label != null) element.textContent = label;
+  return element;
+}
+
+function renderRrfChart(values, totals) {
+  const container = elements["rrf-chart"];
+  container.replaceChildren();
+  const plotted = Object.entries(totals).filter(([, stats]) => stats.ok);
+  if (!plotted.length) return;
+
+  const chart = svgNode("svg", { viewBox: "0 0 760 324", role: "img",
+    "aria-label": "График Hit@5 от rrf_k. Точные значения приведены в таблице." });
+  const left = 56, right = 730, top = 18, bottom = 270;
+  const lower = values[0], upper = values.at(-1);
+  const x = k => lower === upper ? (left + right) / 2 : left + (right - left) * (k - lower) / (upper - lower);
+  const y = hit => bottom - (bottom - top) * hit;
+  const colors = ["#24684e", "#3057a2", "#a04b19", "#825498"];
+  const label = (text, px, py, anchor) => svgNode("text", {
+    x: px, y: py, "text-anchor": anchor, fill: "currentColor", "font-size": 13,
+  }, text);
+
+  for (const ratio of [0, .25, .5, .75, 1]) {
+    chart.append(svgNode("line", { x1: left, x2: right, y1: y(ratio), y2: y(ratio), stroke: "#d5e0d6" }));
+    chart.append(label(percent.format(ratio), left - 9, y(ratio) + 4, "end"));
+  }
+  const interval = Math.max(1, Math.ceil((upper - lower) / 5));
+  for (let k = lower; k < upper; k += interval) chart.append(label(k, x(k), bottom + 21, "middle"));
+  chart.append(label(upper, x(upper), bottom + 21, "middle"));
+  chart.append(label("rrf_k", (left + right) / 2, 314, "middle"));
+
+  const legend = node("ul", null, "rrf-legend");
+  plotted.forEach(([strategy, stats], index) => {
+    const color = colors[index % colors.length];
+    const coordinates = values.map(k => [x(k), y(stats.hits[k] / stats.ok)]);
+    chart.append(svgNode("polyline", {
+      points: coordinates.map(pair => pair.join(",")).join(" "),
+      fill: "none", stroke: color, "stroke-width": 2.5,
+    }));
+    coordinates.forEach(([cx, cy], i) => {
+      const mark = svgNode("circle", { cx, cy, r: 3.5, fill: color });
+      const k = values[i];
+      mark.append(svgNode("title", {}, `${strategy} · k=${k} · ${stats.hits[k]}/${stats.ok}`));
+      chart.append(mark);
+    });
+    const item = node("li");
+    const swatch = svgNode("svg", { viewBox: "0 0 18 10", "aria-hidden": "true" });
+    swatch.append(svgNode("line", { x1: 0, x2: 18, y1: 5, y2: 5, stroke: color, "stroke-width": 3 }));
+    item.append(swatch, document.createTextNode(strategy));
+    legend.append(item);
+  });
+  container.append(chart, legend);
+}
+
+function showRrf(values, totals) {
+  renderRrfChart(values, totals);
+  const table = node("table");
+  const head = node("thead");
+  const headings = node("tr");
+  for (const name of ["rrf_k", ...Object.keys(totals)]) {
+    const cell = node("th", name);
+    cell.scope = "col";
+    headings.append(cell);
+  }
+  head.append(headings);
+  const body = node("tbody");
+  for (const k of values) {
+    const row = node("tr");
+    const key = node("th", k);
+    key.scope = "row";
+    row.append(key);
+    for (const stats of Object.values(totals)) {
+      row.append(node("td", stats.ok
+        ? `${stats.hits[k]} / ${stats.ok} (${percent.format(stats.hits[k] / stats.ok)})`
+        : "—"));
+    }
+    body.append(row);
+  }
+  table.append(head, body);
+  elements["rrf-table"].replaceChildren(table);
+}
+
+async function runRrf() {
+  if (state.running) return;
+  const tokens = elements["rrf-values"].value.trim().split(/[,\s]+/);
+  const values = [...new Set(tokens.map(Number))].sort((a, b) => a - b);
+  if (tokens.some(token => !/^\d+$/.test(token) || Number(token) > 10000) || values.length > 20) {
+    status("Укажите от 1 до 20 целых значений rrf_k в диапазоне 0–10 000.", true);
+    return;
+  }
+  const language = elements["rrf-language"].value;
+  const items = state.cases.filter(item => !language || item.language === language);
+  const selected = strategies();
+  if (!items.length || !selected.length) return;
+  const method = elements.method.value;
+  const model = elements["embedding-model"].value;
+  const dimensions = Number(elements.dimensions.value);
+  const totals = Object.fromEntries(selected.map(strategy => [strategy, {
+    ok: 0, errors: 0, lastError: "", hits: Object.fromEntries(values.map(k => [k, 0])),
+  }]));
+  state.running = true;
+  state.controller = new AbortController();
+  controls();
+  status("");
+  elements["rrf-chart"].replaceChildren();
+  elements["rrf-table"].replaceChildren();
+  const signal = state.controller.signal;
+  let processed = 0;
+  const showProgress = () => {
+    elements["rrf-info"].textContent =
+      `${methods[method]} · ${model} (${dimensions}) · ${language.toUpperCase() || "все языки"} · ${processed} / ${items.length} вопросов`;
+  };
+  showProgress();
+  try {
+    for (const item of items) {
+      await Promise.all(selected.map(async strategy => {
+        const stats = totals[strategy];
+        try {
+          const data = await request("/api/rrf", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              id: item.id, strategy, method, embedding_model: model, dimensions, rrf_values: values,
+            }),
+            signal,
+          });
+          stats.ok++;
+          for (const k of values) stats.hits[k] += Number(data.hits_at_5[k]);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          stats.errors++;
+          stats.lastError = error.message;
+        }
+      }));
+      processed++;
+      showProgress();
+      if (processed === 1 && Object.values(totals).every(stats => !stats.ok)) break;
+    }
+  } catch (error) {
+    status(signal.aborted ? `Прогон остановлен. Обработано вопросов: ${processed}.` : error.message, !signal.aborted);
+  } finally {
+    const errors = Object.entries(totals).filter(([, stats]) => stats.errors);
+    if (errors.length && !signal.aborted) {
+      status(errors.map(([strategy, stats]) => `${strategy} · ошибок: ${stats.errors} · ${stats.lastError}`).join("\n"), true);
+    }
+    showRrf(values, totals);
+    state.running = false;
+    state.controller = null;
+    controls();
+  }
+}
+
 for (const name of ["query", "language", "kind"]) elements[name].addEventListener("input", showList);
 elements["question-view"].addEventListener("click", () => changeView("questions"));
 elements["statistics-view"].addEventListener("click", () => changeView("statistics"));
+elements["rrf-view"].addEventListener("click", () => changeView("rrf"));
+elements["run-rrf"].addEventListener("click", runRrf);
+elements.method.addEventListener("change", () => {
+  controls();
+  if (state.selected) selectQuestion(state.selected);
+});
 elements.run.addEventListener("click", () => run("question"));
 elements.batch.addEventListener("click", () => run("filtered"));
 elements["run-all"].addEventListener("click", () => run("all"));
@@ -343,6 +570,8 @@ elements.stop.addEventListener("click", () => state.controller?.abort());
 
 request("/api/cases").then(data => {
   state.cases = data.cases;
+  elements["rrf-values"].value = data.rrf_values.join(", ");
+  elements["question-rrf-k"].value = data.default_rrf_k;
   elements["dataset-size"].textContent = `${data.cases.length} контрольных вопросов`;
   elements["statistics-size"].textContent = `${data.cases.length} вопросов`;
   const modelPicker = elements["embedding-model"];

@@ -10,8 +10,12 @@ import os
 from pathlib import Path
 from threading import Lock
 import unicodedata
+from urllib.parse import parse_qs, urlsplit
 
 from embedding.providers import DEFAULT_MODEL, MODELS, create_embeddings
+from retrieval.hybrid import DEFAULT_RRF_K
+from .query_expansion import QueryExpansionError, expand_question
+
 
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
@@ -19,7 +23,12 @@ ASSETS = {
     "/app.js": ("app.js", "text/javascript"),
     "/app.css": ("app.css", "text/css"),
 }
-METHODS = ("hybrid", "semantic", "bm25")
+HYBRID_METHODS = ("hybrid", "hybrid_romanian", "hybrid_llm_expanded", "hybrid_stanza_llm")
+LEXICAL_METHODS = ("bm25", "bm25_romanian", "bm25_llm_expanded", "bm25_stanza_llm")
+STANZA_METHODS = ("bm25_stanza_llm", "hybrid_stanza_llm")
+EXPANDED_METHODS = ("bm25_llm_expanded", "hybrid_llm_expanded", *STANZA_METHODS)
+METHODS = (*HYBRID_METHODS, "semantic", *LEXICAL_METHODS)
+DEFAULT_RRF_VALUES = (0, 1, 5, 10, 20, 40, 60, 100, 200)
 COLLECTION_STEMS = {
     "paragraph": "chunks",
     "section": "chunks_section_cross_page",
@@ -88,6 +97,14 @@ class MissingCollection(Exception):
     pass
 
 
+class RomanianIndexUnavailable(Exception):
+    pass
+
+
+class StanzaIndexUnavailable(Exception):
+    pass
+
+
 class Search:
     def __init__(self, qdrant_url, collections, embedding_model, aws_region=None, *, dimensions=None):
         self.qdrant_url = qdrant_url
@@ -112,11 +129,13 @@ class Search:
             openai_options={"request_timeout": 30, "max_retries": 0},
         )
 
-    def __call__(self, question, strategy, method):
+    def __call__(self, question, strategy, method, *, rrf_values=None, rrf_k=DEFAULT_RRF_K,
+                 expansion_result=None):
         from qdrant_client import QdrantClient
 
         from retrieval import hybrid_search
-        from vector_store.qdrant import QdrantVectorStore
+        from retrieval.hybrid import fuse_rrf, hybrid_candidates
+        from vector_store.qdrant import MissingRomanianIndex, MissingStanzaIndex, QdrantVectorStore
 
         client = QdrantClient(url=self.qdrant_url, timeout=10)
         try:
@@ -124,14 +143,34 @@ class Search:
             if not client.collection_exists(collection):
                 raise MissingCollection(collection)
             store = QdrantVectorStore(client, collection)
-            if method == "bm25":
-                return [{"chunk": asdict(chunk), "score": None}
-                        for chunk in store.search_keywords(question, limit=LIMIT)]
+            retrieval_question = question
+            keyword_search = store.search_keywords
+            if method in ("bm25_romanian", "hybrid_romanian"):
+                keyword_search = store.search_romanian_keywords
+            elif method in EXPANDED_METHODS:
+                retrieval_question = (expand_question(question, lemma_mode=True)
+                                      if method in STANZA_METHODS else expand_question(question))
+                if expansion_result is not None:
+                    expansion_result["expanded_question"] = retrieval_question
+                keyword_search = store.search_stanza_keywords if method in STANZA_METHODS else store.search_romanian_keywords
+            if rrf_values is not None:
+                candidates = hybrid_candidates(retrieval_question, self, store, keyword_search)
+                return {
+                    k: [asdict(hit) for hit in fuse_rrf(*candidates, limit=PRIMARY_LIMIT, rrf_k=k)]
+                    for k in rrf_values
+                }
+            if method in LEXICAL_METHODS:
+                chunks = keyword_search(retrieval_question, limit=LIMIT)
+                return [{"chunk": asdict(chunk), "score": None} for chunk in chunks]
             if method == "semantic":
                 hits = store.search(self.embed_query(question), limit=LIMIT)
             else:
-                hits = hybrid_search(question, self, store, store.search_keywords, limit=LIMIT)
+                hits = hybrid_search(retrieval_question, self, store, keyword_search, limit=LIMIT, rrf_k=rrf_k)
             return [asdict(hit) for hit in hits]
+        except MissingRomanianIndex as exc:
+            raise RomanianIndexUnavailable(collection) from exc
+        except MissingStanzaIndex as exc:
+            raise StanzaIndexUnavailable(collection) from exc
         finally:
             client.close()
 
@@ -156,13 +195,16 @@ def create_handler(cases, collections, searches, default_model):
             self.wfile.write(raw)
 
         def do_GET(self):
-            asset = ASSETS.get(self.path)
+            url = urlsplit(self.path)
+            asset = ASSETS.get(url.path)
             if asset:
                 filename, content_type = asset
                 self.respond((STATIC / filename).read_bytes(), content_type=content_type)
-            elif self.path == "/api/cases":
+            elif url.path == "/api/cases":
                 self.respond({
                     "cases": catalog,
+                    "rrf_values": DEFAULT_RRF_VALUES,
+                    "default_rrf_k": DEFAULT_RRF_K,
                     "collections": model_collections[default_model],
                     "model_collections": model_collections,
                     "dimension_collections": collections,
@@ -170,13 +212,39 @@ def create_handler(cases, collections, searches, default_model):
                     "default_model": default_model,
                     "model_providers": {model: MODELS[model].provider for model in collections},
                 })
-            elif self.path.startswith("/api/cases/") and self.path.split("/")[-1] in cases:
-                self.respond(cases[self.path.split("/")[-1]])
+            elif url.path.startswith("/api/cases/") and url.path.split("/")[-1] in cases:
+                method = parse_qs(url.query).get("method", [""])[0]
+                if method in STANZA_METHODS:
+                    from vector_store.stanza_romanian import stanza_lemma_text
+
+                    normalize_chunk = stanza_lemma_text
+                    normalize_question = stanza_lemma_text
+                    normalization_label = "Stanza"
+                else:
+                    from vector_store.romanian import normalized_ro_text
+
+                    normalize_chunk = normalize_question = normalized_ro_text
+                    normalization_label = "Simplemma"
+
+                case = cases[url.path.split("/")[-1]]
+                expected_chunks = {
+                    strategy: [
+                        {**chunk, "normalized_text": normalize_chunk(chunk["text"])}
+                        for chunk in chunks
+                    ]
+                    for strategy, chunks in case["expected_chunks"].items()
+                }
+                self.respond({
+                    **case,
+                    "normalized_question": normalize_question(case["question"]),
+                    "normalization_label": normalization_label,
+                    "expected_chunks": expected_chunks,
+                })
             else:
                 self.respond({"error": "Маршрут не найден."}, 404)
 
         def do_POST(self):
-            if self.path != "/api/search":
+            if self.path not in ("/api/search", "/api/rrf"):
                 self.respond({"error": "Маршрут не найден."}, 404)
                 return
             if self.headers.get_content_type() != "application/json":
@@ -196,14 +264,45 @@ def create_handler(cases, collections, searches, default_model):
                 if type(dimensions) is not int or dimensions not in searches[model]:
                     raise ValueError
                 collection = collections[model][dimensions][strategy]
+                rrf_values = None
+                rrf_k = request.get("rrf_k", DEFAULT_RRF_K)
+                if "rrf_k" in request and (
+                    self.path != "/api/search" or method not in HYBRID_METHODS
+                    or type(rrf_k) is not int or not 0 <= rrf_k <= 10_000
+                ):
+                    raise ValueError
+                if self.path == "/api/rrf":
+                    values = request.get("rrf_values", list(DEFAULT_RRF_VALUES))
+                    if (method not in HYBRID_METHODS or not isinstance(values, list)
+                            or not 1 <= len(values) <= 20
+                            or any(type(k) is not int or not 0 <= k <= 10_000 for k in values)):
+                        raise ValueError
+                    rrf_values = sorted(set(values))
             except (ValueError, TypeError, KeyError):
-                self.respond({"error": "Некорректный вопрос, стратегия, метод поиска, модель или размерность эмбеддингов."}, 400)
+                self.respond({"error": "Некорректный вопрос, стратегия, метод поиска или параметры эмбеддингов/RRF."}, 400)
                 return
 
             try:
-                hits = searches[model][dimensions](case["question"], strategy, method)
+                search = searches[model][dimensions]
+                expansion_result = {}
+                options = {"expansion_result": expansion_result} if method in EXPANDED_METHODS else {}
+                if rrf_values is None:
+                    hits = search(case["question"], strategy, method, rrf_k=rrf_k, **options)
+                else:
+                    sweeps = search(case["question"], strategy, method, rrf_values=rrf_values, **options)
+            except QueryExpansionError as exc:
+                self.respond({"error": str(exc)}, 502)
+                return
             except MissingCollection:
                 self.respond({"error": f"Коллекция {collection} для {model} ({dimensions}) отсутствует в Qdrant."}, 503)
+                return
+            except RomanianIndexUnavailable:
+                self.respond({"error": f"В {collection} нет индекса нормализации RO. Выполните "
+                              f"python -m indexing.romanian_bm25 --collection {collection}."}, 503)
+                return
+            except StanzaIndexUnavailable:
+                self.respond({"error": f"В {collection} нет индекса Stanza. Выполните "
+                              f"python -m indexing.stanza_bm25 --collection {collection}."}, 503)
                 return
             except ImportError:
                 self.respond({"error": "Не установлены зависимости проекта. Установите requirements.txt."}, 503)
@@ -215,13 +314,37 @@ def create_handler(cases, collections, searches, default_model):
                     "error": f"Поиск недоступен. Проверьте Qdrant, индекс BM25 и настройки {provider} ({type(exc).__name__}).",
                 }, 502)
                 return
+            if rrf_values is not None:
+                self.respond({
+                    "hits_at_5": {k: grade(case, strategy, hits)["hit"] for k, hits in sweeps.items()},
+                    **expansion_result,
+                })
+                return
             metrics = grade(case, strategy, hits)
+            normalization = {}
+            if method in STANZA_METHODS:
+                from vector_store.stanza_romanian import stanza_lemma_text
+
+                normalization["normalized_question"] = stanza_lemma_text(expansion_result["expanded_question"])
+                for hit in hits:
+                    hit["normalized_text"] = stanza_lemma_text(hit["chunk"]["embedding_text"])
+            elif method in ("bm25_romanian", "hybrid_romanian", *EXPANDED_METHODS):
+                from vector_store.romanian import normalized_ro_text
+
+                normalization["normalized_question"] = normalized_ro_text(
+                    expansion_result.get("expanded_question", case["question"])
+                )
+                for hit in hits:
+                    hit["normalized_text"] = normalized_ro_text(hit["chunk"]["embedding_text"])
             self.respond({
                 "hits": hits,
                 "metrics": metrics,
                 "embedding_model": model,
                 "dimensions": dimensions,
                 "collection": collection,
+                **expansion_result,
+                **normalization,
+                **({"rrf_k": rrf_k} if method in HYBRID_METHODS else {}),
             })
 
     return Handler

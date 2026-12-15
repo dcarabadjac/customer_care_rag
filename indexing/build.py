@@ -49,6 +49,7 @@ def build_index(
     indexed_count = 0
     try:
         store.ensure_keyword_index()
+        store.ensure_romanian_index()
         for batch_start in range(0, len(chunks), batch_size):
             batch = chunks[batch_start : batch_start + batch_size]
             embed_batch = embed_chunks(batch, model.embeddings)

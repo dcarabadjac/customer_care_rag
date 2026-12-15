@@ -12,9 +12,23 @@ from chunking import Chunk
 from embedding import EmbeddedChunk
 
 from .base import SearchHit
+from .romanian import normalized_ro_text
 
 if TYPE_CHECKING:
     from qdrant_client import QdrantClient
+
+
+CHUNK_PAYLOAD = ["id", "embedding_text", "metadata"]
+NORMALIZED_TEXT = "bm25_ro_simplemma_v1"
+STANZA_TEXT = "bm25_ro_stanza_lemmas_v1"
+
+
+class MissingRomanianIndex(Exception):
+    pass
+
+
+class MissingStanzaIndex(Exception):
+    pass
 
 
 class QdrantVectorStore:
@@ -38,6 +52,98 @@ class QdrantVectorStore:
         self, text: str, *, limit: int, k: float = 1.2, b: float = 0.75
     ) -> list[Chunk]:
         """Return chunks in lexical relevance order using Qdrant's BM25 index."""
+        return self._search_text(text, field="embedding_text", limit=limit, k=k, b=b)
+
+    def ensure_romanian_index(self) -> None:
+        self.client.create_payload_index(
+            collection_name=self.collection_name, field_name=NORMALIZED_TEXT,
+            field_schema=models.TextIndexParams(
+                type=models.TextIndexType.TEXT, tokenizer=models.TokenizerType.WHITESPACE,
+                lowercase=False, scoring=True,
+            ), wait=True,
+        )
+
+    def backfill_romanian_index(self) -> int:
+        offset = None
+        updated = 0
+        while True:
+            points, offset = self.client.scroll(
+                collection_name=self.collection_name, offset=offset, limit=128,
+                with_payload=["embedding_text", NORMALIZED_TEXT], with_vectors=False,
+            )
+            operations = []
+            for point in points:
+                payload = point.payload or {}
+                original = payload.get("embedding_text")
+                if not isinstance(original, str):
+                    raise ValueError(f"Point {point.id!r} has no embedding_text payload")
+                value = normalized_ro_text(original)
+                if payload.get(NORMALIZED_TEXT) != value:
+                    operations.append(models.SetPayloadOperation(
+                        set_payload=models.SetPayload(points=[point.id], payload={NORMALIZED_TEXT: value})
+                    ))
+            if operations:
+                self.client.batch_update_points(self.collection_name, operations, wait=True)
+                updated += len(operations)
+            if offset is None:
+                break
+        self.ensure_romanian_index()
+        return updated
+
+    def search_romanian_keywords(self, text: str, *, limit: int, k: float = 1.2, b: float = 0.75) -> list[Chunk]:
+        if NORMALIZED_TEXT not in self.client.get_collection(self.collection_name).payload_schema:
+            raise MissingRomanianIndex(self.collection_name)
+        normalized = normalized_ro_text(text)
+        if not normalized:
+            return []
+        return self._search_text(normalized, field=NORMALIZED_TEXT, limit=limit, k=k, b=b)
+
+    def backfill_stanza_index(self) -> int:
+        from .stanza_romanian import stanza_lemma_text
+
+        offset = None
+        updated = 0
+        while True:
+            points, offset = self.client.scroll(
+                collection_name=self.collection_name, offset=offset, limit=32,
+                with_payload=["embedding_text", STANZA_TEXT], with_vectors=False,
+            )
+            operations = []
+            for point in points:
+                payload = point.payload or {}
+                original = payload.get("embedding_text")
+                if not isinstance(original, str):
+                    raise ValueError(f"Point {point.id!r} has no embedding_text payload")
+                if STANZA_TEXT in payload:
+                    continue
+                value = stanza_lemma_text(original)
+                operations.append(models.SetPayloadOperation(
+                    set_payload=models.SetPayload(points=[point.id], payload={STANZA_TEXT: value})
+                ))
+            if operations:
+                self.client.batch_update_points(self.collection_name, operations, wait=True)
+                updated += len(operations)
+            if offset is None:
+                break
+        self.client.create_payload_index(
+            collection_name=self.collection_name, field_name=STANZA_TEXT,
+            field_schema=models.TextIndexParams(type=models.TextIndexType.TEXT,
+                tokenizer=models.TokenizerType.WHITESPACE, lowercase=False, scoring=True),
+            wait=True,
+        )
+        return updated
+
+    def search_stanza_keywords(self, text: str, *, limit: int, k: float = 1.2, b: float = 0.75) -> list[Chunk]:
+        from .stanza_romanian import stanza_lemma_text
+
+        if STANZA_TEXT not in self.client.get_collection(self.collection_name).payload_schema:
+            raise MissingStanzaIndex(self.collection_name)
+        normalized = stanza_lemma_text(text)
+        if not normalized:
+            return []
+        return self._search_text(normalized, field=STANZA_TEXT, limit=limit, k=k, b=b)
+
+    def _search_text(self, text, *, field, limit, k, b) -> list[Chunk]:
         if not k >= 0:
             raise ValueError("BM25 k must be non-negative")
         if not 0 <= b <= 1:
@@ -51,9 +157,9 @@ class QdrantVectorStore:
                     scoring=models.Bm25Scoring(bm25=models.Bm25Params(k=k, b=b)),
                 )
             ),
-            using="embedding_text",
+            using=field,
             limit=limit,
-            with_payload=True,
+            with_payload=CHUNK_PAYLOAD,
         )
         chunks = []
         for point in response.points:
@@ -94,6 +200,7 @@ class QdrantVectorStore:
 
     def upsert(self, embedded_chunks: Sequence[EmbeddedChunk]) -> None:
         points = []
+        use_stanza = STANZA_TEXT in self.client.get_collection(self.collection_name).payload_schema
 
         for embedded_chunk in embedded_chunks:
             chunk = embedded_chunk.chunk
@@ -106,10 +213,15 @@ class QdrantVectorStore:
                     payload={
                         "id": chunk.id,
                         "embedding_text": chunk.embedding_text,
+                        NORMALIZED_TEXT: normalized_ro_text(chunk.embedding_text),
                         "metadata": chunk.metadata,
                     },
                 )
             )
+            if use_stanza:
+                from .stanza_romanian import stanza_lemma_text
+
+                points[-1].payload[STANZA_TEXT] = stanza_lemma_text(chunk.embedding_text)
 
         if points:
             self.client.upsert(collection_name=self.collection_name, points=points)
@@ -120,7 +232,7 @@ class QdrantVectorStore:
             collection_name=self.collection_name,
             query=vector,
             limit=limit,
-            with_payload=True,
+            with_payload=CHUNK_PAYLOAD,
         )
 
         results = []

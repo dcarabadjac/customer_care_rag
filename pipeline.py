@@ -64,12 +64,13 @@ def answer_from_qdrant(
             )
 
         store = QdrantVectorStore(client, collection_name)
+        keyword_search = store.search_keywords
         return answer_question(
             question,
             embedding_model=embedding_model,
             chat_model=chat_model,
             store=store,
-            keyword_search=store.search_keywords,
+            keyword_search=keyword_search,
             max_chars=max_chars,
         )
     finally:

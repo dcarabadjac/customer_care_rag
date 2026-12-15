@@ -20,6 +20,7 @@
     <nav class="view-nav" aria-label="Разделы тестирования">
       <button id="question-view" type="button" aria-pressed="true">Вопросы</button>
       <button id="statistics-view" type="button" aria-pressed="false">Общая статистика</button>
+      <button id="rrf-view" type="button" aria-pressed="false">RRF Inspection</button>
     </nav>
     <div class="workbench" id="workbench">
       <aside class="panel sidebar" id="sidebar">
@@ -43,8 +44,14 @@
             <label class="method">Метод поиска
               <select id="method">
                 <option value="hybrid">Гибридный · RRF</option>
+                <option value="hybrid_romanian">Гибридный · нормализация RO</option>
+                <option value="hybrid_llm_expanded">Гибридный · LLM-расширение вопроса</option>
+                <option value="hybrid_stanza_llm">Гибридный · Stanza + LLM</option>
                 <option value="semantic">Векторный</option>
                 <option value="bm25">BM25</option>
+                <option value="bm25_romanian">BM25 · нормализация RO</option>
+                <option value="bm25_llm_expanded">BM25 · LLM-расширение вопроса</option>
+                <option value="bm25_stanza_llm">BM25 · Stanza + LLM</option>
               </select>
             </label>
             <label class="method">Модель эмбеддингов
@@ -53,10 +60,14 @@
             <label>Размерность
               <select id="dimensions" disabled></select>
             </label>
+            <label id="question-rrf-setting">rrf_k
+              <input id="question-rrf-k" type="number" min="0" max="10000" step="1" required disabled>
+            </label>
             <div class="actions">
               <button id="batch" type="button" disabled>Прогнать выборку</button>
               <button id="run" class="primary" type="button" disabled>Проверить вопрос</button>
               <button id="run-all" class="primary" type="button" disabled hidden>Прогнать все вопросы</button>
+              <button id="run-rrf" class="primary" type="button" disabled hidden>Построить график</button>
               <button id="stop" type="button" hidden>Остановить</button>
             </div>
           </div>
@@ -99,6 +110,23 @@
             <h3 id="misses-title">Вопросы без попадания в топ‑5</h3>
             <div id="misses-list"></div>
           </section>
+        </section>
+        <section id="rrf-panel" class="panel results" aria-labelledby="rrf-title" hidden>
+          <h2 id="rrf-title">Hit@5 по значениям rrf_k</h2>
+          <div class="rrf-controls">
+            <label>Значения rrf_k
+              <input id="rrf-values" type="text" autocomplete="off" aria-describedby="rrf-hint">
+            </label>
+            <label>Язык вопросов
+              <select id="rrf-language">
+                <option value="">Все</option><option value="ro">Румынский</option><option value="ru">Русский</option>
+              </select>
+            </label>
+          </div>
+          <p id="rrf-hint" class="muted">Разделяйте значения запятой. По умолчанию в поиске используется k = 60.</p>
+          <p id="rrf-info" class="muted" aria-live="polite"></p>
+          <div id="rrf-chart"></div>
+          <div id="rrf-table" class="table-wrap"></div>
         </section>
         <section id="result-panel" class="panel results" aria-labelledby="results-title">
           <div class="panel-title"><h2 id="results-title">Выдача поиска</h2><span id="results-method" class="muted"></span></div>
