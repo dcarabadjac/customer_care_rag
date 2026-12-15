@@ -7,3 +7,5 @@ build/
 dist/
 *.py[cod]
 /parsed/
+/.env
+/eval/retriever_questions.jsonl

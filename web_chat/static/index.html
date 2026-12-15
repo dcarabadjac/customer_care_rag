@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Customer care assistant</title>
+  <link rel="stylesheet" href="/chat.css">
+  <script src="/chat.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">▤</span> Customer Care RAG</div>
+    <button id="reset" type="button" class="secondary" disabled>Новый чат</button>
+  </header>
+  <main>
+    <section id="welcome">
+      <h1>Customer care assistant</h1>
+      <p>Задайте вопрос по банковским документам. Под ответом появятся использованные источники и номера страниц.</p>
+      <div class="examples" aria-label="Примеры вопросов">
+        <button type="button" data-example>Сколько стоят SMS-уведомления?</button>
+        <button type="button" data-example>Какие тарифы действуют для Premium?</button>
+      </div>
+    </section>
+    <section id="messages" role="log" aria-label="Переписка" aria-live="polite"></section>
+    <div id="status" role="status"></div>
+  </main>
+  <footer>
+    <form id="composer">
+      <label for="question">Ваш вопрос</label>
+      <div class="compose-row">
+        <textarea id="question" name="question" rows="2" maxlength="2000" required placeholder="Напишите вопрос по документам"></textarea>
+        <button id="send" type="submit">Отправить</button>
+      </div>
+      <p class="shortcut">Enter — отправить. Shift + Enter — новая строка.</p>
+    </form>
+  </footer>
+</body>
+</html>

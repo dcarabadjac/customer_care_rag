@@ -11,8 +11,12 @@ requires-python = ">=3.10"
 dynamic = ["dependencies"]
 
 [tool.setuptools]
-packages = ["parser_core", "chunking", "embedding", "vector_store", "retrieval", "generation", "indexing"]
+packages = ["parser_core", "chunking", "embedding", "vector_store", "retrieval", "generation", "indexing", "web_chat", "retriever_eval"]
 py-modules = ["pipeline"]
+
+[tool.setuptools.package-data]
+web_chat = ["static/*"]
+retriever_eval = ["static/*"]
 
 [tool.setuptools.dynamic]
 dependencies = { file = ["requirements.txt"] }

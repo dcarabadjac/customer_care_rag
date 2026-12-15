@@ -6,7 +6,7 @@ import re
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
-from .text import text_parts, validate_text_options
+from .text import section_page_parts, text_parts, validate_text_options
 
 if TYPE_CHECKING:
     from parser_core.core import Table
@@ -161,6 +161,7 @@ def prepare_chunks(
     text_settings = (strategy, max_chars, overlap_chars if strategy == "sliding_window" else 0)
     warnings = list(document.tariffs.warnings)
     chunks = []
+    section_pages = []
     for item in document.pages:
         page = item.page
         body = page.body_text
@@ -168,13 +169,22 @@ def prepare_chunks(
             body = page.text
         if body is None:
             warnings.append(f"Стр. {page.number}: текст вне таблиц недоступен.")
-        for index, text in enumerate(text_parts(body or "", strategy, max_chars, overlap_chars)):
-            chunks.append(_chunk(document.source, "text", (page.number, index, text_settings), text, [page.number],
-                                 strategy=strategy))
+        if strategy == "section":
+            section_pages.append((page.number, body or ""))
+        else:
+            for index, text in enumerate(text_parts(body or "", strategy, max_chars, overlap_chars)):
+                chunks.append(_chunk(document.source, "text", (page.number, index, text_settings), text,
+                                     [page.number], strategy=strategy))
         if page.note_block and page.note_block.heading and page.note_block.preamble:
             for index, text in enumerate(text_parts(page.note_block.preamble.text, strategy, max_chars, overlap_chars)):
                 chunks.append(_chunk(document.source, "text", (page.number, "tariff_rules", index, text_settings),
                                      text, [page.number], role="tariff_rules", strategy=strategy))
+    if strategy == "section":
+        sections = [
+            _chunk(document.source, "text", ("document", index, text_settings), text, pages, strategy=strategy)
+            for index, (text, pages) in enumerate(section_page_parts(section_pages, max_chars))
+        ]
+        chunks = sections + chunks
     chunks.extend(_ordinary_tables(document, warnings))
     categories = _tariff_categories(document)
     for record in document.tariffs.records:

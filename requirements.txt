@@ -4,3 +4,4 @@ langchain-openai
 langchain-community
 qdrant_client
 rank_bm25
+boto3

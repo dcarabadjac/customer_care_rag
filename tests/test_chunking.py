@@ -74,6 +74,35 @@ class TextStrategyTests(TestCase):
         self.assertEqual(parts[-1], "2. Tarife Taxa lunară.")
 
 
+    def test_sections_span_pages_and_start_at_numbered_headings(self):
+        from parser_core.core import DocumentPage, Page
+        from parser_core.pipeline import ParsedDocument
+        from parser_core.tariffs import NormalizationResult
+
+        source = "sections.pdf"
+        pages = (
+            DocumentPage(source, Page(1, "1. Condiții\nServiciul se activează")),
+            DocumentPage(source, Page(2, "la cererea clientului.\n2. Tarife\nTaxa lunară.")),
+        )
+        document = ParsedDocument(source, pages, NormalizationResult((), ()))
+        chunks = prepare_chunks(document, strategy="section").chunks
+
+        self.assertEqual([chunk.embedding_text for chunk in chunks], [
+            "1. Condiții Serviciul se activează la cererea clientului.",
+            "2. Tarife Taxa lunară.",
+        ])
+        self.assertEqual([chunk.metadata["pages"] for chunk in chunks], [[1, 2], [2]])
+
+    def test_section_parts_keep_the_heading_page_when_reused(self):
+        from chunking.text import section_page_parts, text_parts
+
+        pages = [(4, "1. Condiții"), (5, "Serviciul se activează la solicitare. " * 6)]
+        chunks = list(section_page_parts(pages, 60))
+        document_text = "\n".join(text.strip() for _, text in pages)
+        self.assertEqual([text for text, _ in chunks], list(text_parts(document_text, "section", 60, 0)))
+        self.assertEqual(chunks[0][1], [4])
+        self.assertTrue(all(page_numbers == [4, 5] for _, page_numbers in chunks[1:]))
+
     def test_strategies_keep_tariffs_identical(self):
         document = parse_source(next(DATA.glob("*categoria-premium*.pdf")))
         results = [prepare_chunks(document, strategy=strategy, max_chars=200, overlap_chars=40)

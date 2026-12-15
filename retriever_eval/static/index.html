@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Retriever Eval · Customer Care RAG</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="mark" aria-hidden="true">R</span> Customer Care RAG</div>
+    <span id="dataset-size" class="muted"></span>
+  </header>
+  <main>
+    <header class="intro">
+      <h1>Тестирование retriever</h1>
+      <p>Сравнение стратегий чанкинга на одном наборе вопросов.</p>
+    </header>
+    <nav class="view-nav" aria-label="Разделы тестирования">
+      <button id="question-view" type="button" aria-pressed="true">Вопросы</button>
+      <button id="statistics-view" type="button" aria-pressed="false">Общая статистика</button>
+    </nav>
+    <div class="workbench" id="workbench">
+      <aside class="panel sidebar" id="sidebar">
+        <div class="panel-title"><h2>Вопросы</h2><span class="counter" id="filtered-size"></span></div>
+        <label class="sr-only" for="query">Поиск вопроса</label>
+        <input id="query" type="search" placeholder="Найти вопрос или ID">
+        <div class="filters">
+          <label>Язык<select id="language"><option value="">Все</option><option value="ro">RO</option><option value="ru">RU</option></select></label>
+          <label>Тип<select id="kind"><option value="">Все</option><option value="text">Текст</option><option value="tariff">Тариф</option><option value="table">Таблица</option></select></label>
+        </div>
+        <ul id="questions" class="questions" aria-label="Вопросы набора"></ul>
+      </aside>
+      <section class="workspace" aria-label="Проверка поиска">
+        <div class="panel setup">
+          <div class="panel-title"><h2>Настройки прогона</h2><span class="counter">Топ‑10</span></div>
+          <fieldset>
+            <legend>Стратегии чанкинга</legend>
+            <div id="strategies" class="strategies"></div>
+          </fieldset>
+          <div class="run-bar">
+            <label class="method">Метод поиска
+              <select id="method">
+                <option value="hybrid">Гибридный · RRF</option>
+                <option value="semantic">Векторный</option>
+                <option value="bm25">BM25</option>
+              </select>
+            </label>
+            <label class="method">Модель эмбеддингов
+              <select id="embedding-model" disabled></select>
+            </label>
+            <label>Размерность
+              <select id="dimensions" disabled></select>
+            </label>
+            <div class="actions">
+              <button id="batch" type="button" disabled>Прогнать выборку</button>
+              <button id="run" class="primary" type="button" disabled>Проверить вопрос</button>
+              <button id="run-all" class="primary" type="button" disabled hidden>Прогнать все вопросы</button>
+              <button id="stop" type="button" hidden>Остановить</button>
+            </div>
+          </div>
+        </div>
+        <p id="status" class="status" role="status" hidden></p>
+        <div class="panel selected" id="selected-panel">
+          <div class="panel-title"><h2>Выбранный вопрос</h2><span class="counter" id="selected-id"></span></div>
+          <h3 id="question-text">Загрузка…</h3>
+          <p class="source" id="source"></p>
+          <details id="reference" hidden>
+            <summary>Эталонные фрагменты и чанки</summary>
+            <ul id="evidence"></ul>
+            <div id="expected"></div>
+          </details>
+        </div>
+        <section id="summary" class="panel results" aria-labelledby="summary-title" hidden>
+          <h2 id="summary-title">Прогон выборки</h2>
+          <p id="summary-note" class="muted"></p>
+          <div id="summary-table" class="table-wrap"></div>
+          <details>
+            <summary>Результаты по вопросам</summary>
+            <div id="batch-results" class="table-wrap"></div>
+          </details>
+        </section>
+        <section id="statistics" class="panel results" aria-labelledby="statistics-title" hidden>
+          <div class="panel-title"><h2 id="statistics-title">Статистика по всему набору</h2>
+            <span class="counter" id="statistics-size"></span>
+          </div>
+          <p id="statistics-note" class="muted">Выберите метод и стратегии, затем запустите полный прогон.</p>
+          <div id="statistics-table" class="table-wrap"></div>
+          <dl class="metric-definitions">
+            <dt>Hit@5</dt>
+            <dd>Число вопросов, где среди первых пяти результатов есть подходящий чанк.</dd>
+            <dt>Hit@10</dt>
+            <dd>Число вопросов, где среди первых десяти результатов есть подходящий чанк.</dd>
+            <dt>MRR@5</dt>
+            <dd>Среднее значение 1 / ранг первого подходящего чанка. Промах даёт 0.</dd>
+          </dl>
+          <section id="misses" class="misses" aria-labelledby="misses-title" hidden>
+            <h3 id="misses-title">Вопросы без попадания в топ‑5</h3>
+            <div id="misses-list"></div>
+          </section>
+        </section>
+        <section id="result-panel" class="panel results" aria-labelledby="results-title">
+          <div class="panel-title"><h2 id="results-title">Выдача поиска</h2><span id="results-method" class="muted"></span></div>
+          <div id="results"><p class="muted">Запустите проверку выбранного вопроса.</p></div>
+        </section>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

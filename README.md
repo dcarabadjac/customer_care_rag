@@ -85,7 +85,79 @@ python -m chunking --strategy section
 
 В разделе «Чанки с предупреждениями» ноутбук 02 показывает записи с `metadata.warnings`. Оранжевым отмечаются блок с неопределённой структурой или номер отсутствующего примечания. При пересборке отдельно видны предупреждения без соответствующего чанка.
 
-## Что улучшить и проверить
+## Разделы на нескольких страницах
 
-- **Перенос абзаца между страницами PDF.** Сейчас все стратегии текстового чанкинга работают в пределах одной страницы. Добавить контрольный вопрос, для которого условие находится в конце одной страницы, а исключение — в начале следующей. Проверить, возвращает ли поиск обе части при одинаковом `top_k` для всех стратегий.
-- Если поиск регулярно возвращает только одну часть, проверить подгрузку соседнего чанка по ссылке на подтверждённое продолжение абзаца. Сохранять порядок фрагментов и ссылки на обе страницы. Отдельно проверить, что правило не связывает разные абзацы на границе страниц.
+Стратегия `section` обрабатывает текст всего PDF и сохраняет номера страниц
+каждого фрагмента. Для проверки новой выгрузки в retriever используются
+коллекции с префиксом `chunks_section_cross_page_`. Например, для OpenAI
+`text-embedding-3-small` имя коллекции — `chunks_section_cross_page_openai_3_small`.
+
+## Веб-чат
+
+Запустите веб-чат из корня проекта после установки зависимостей. Для ответов
+нужны `OPENAI_API_KEY` в окружении или `.env` и готовая коллекция Qdrant.
+
+```bash
+python -m web_chat --collection chunks_openai_3_small
+```
+
+Откройте [веб-чат](http://127.0.0.1:8080). Задайте имя коллекции через `--collection`
+или `QDRANT_COLLECTION`. Чат по умолчанию подключается к локальному Qdrant
+по адресу `http://127.0.0.1:6333`. Другой адрес можно указать через
+`--qdrant-url` или `QDRANT_URL`. Для индексации в тот же экземпляр Qdrant
+передайте `--qdrant-url http://127.0.0.1:6333` в `python -m indexing`.
+
+Если коллекцию строили с `text-embedding-3-large`, передайте
+`--embedding-model text-embedding-3-large`. Модель эмбеддингов должна совпадать
+с моделью при индексации. Модель ответа задаётся через `--chat-model` или
+`OPENAI_CHAT_MODEL`. По умолчанию используется `gpt-4.1-mini`.
+
+История видна в текущей вкладке до обновления страницы. Каждый вопрос
+обрабатывается отдельно. Под ответом показаны документы и страницы,
+которые ассистент процитировал.
+
+## Эмбеддинги Amazon Bedrock
+
+Для Amazon Titan Text Embeddings V2 настройте авторизацию AWS с разрешением
+`bedrock:InvokeModel`. Можно использовать `AWS_PROFILE` или стандартные
+переменные AWS. Регион задаётся через профиль, `AWS_REGION`,
+`AWS_DEFAULT_REGION` или аргумент `--aws-region`.
+
+Создайте коллекцию с векторами Titan для стратегии `paragraph`:
+
+```bash
+python -m indexing --input parsed/chunks.jsonl \
+  --embedding-model amazon.titan-embed-text-v2:0 \
+  --collection chunks_bedrock_titan_v2 \
+  --qdrant-url http://127.0.0.1:6333
+```
+
+Для `section` и `sliding_window` используйте соответствующие выгрузки
+`parsed/chunks-section.jsonl` и `parsed/chunks-sliding_window.jsonl`.
+Имена коллекций по умолчанию: `chunks_section_cross_page_bedrock_titan_v2` и
+`chunks_sliding_window_bedrock_titan_v2`.
+
+Запустите `python -m retriever_eval` и выберите
+`amazon.titan-embed-text-v2:0` в группе Amazon Bedrock. Для Titan используются
+нормализованные векторы размерности 1024.
+
+## Cohere Embed v4 через Amazon Bedrock
+
+Для региона Stockholm используйте профиль Bedrock `eu.cohere.embed-v4:0`:
+
+```bash
+python -m indexing --input parsed/chunks.jsonl \
+  --embedding-model eu.cohere.embed-v4:0 \
+  --aws-region eu-north-1 \
+  --collection chunks_bedrock_cohere_v4 \
+  --qdrant-url http://127.0.0.1:6333
+```
+
+Для `section` и `sliding_window` укажите соответствующую выгрузку и коллекцию
+`chunks_section_cross_page_bedrock_cohere_v4` или `chunks_sliding_window_bedrock_cohere_v4`.
+
+Cohere через Bedrock поддерживает размерности 256, 512, 1024 и 1536.
+Для размерности, отличной от 1536, укажите `--dimensions` и добавьте к
+имени коллекции суффикс `_d<размерность>`. Например, для `paragraph` с
+`--dimensions 512` используйте `chunks_bedrock_cohere_v4_d512`. Затем
+выберите ту же размерность в интерфейсе.
