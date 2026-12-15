@@ -4,6 +4,10 @@ Customer Care RAG — основной проект. Он подключает �
 
 Оба компонента — плоские Python-пакеты с общей конфигурацией проекта. `parser_core/` собирает результат парсинга, [`chunking/`](chunking/README.md) готовит поисковые чанки.
 
+## Схема пайплайна
+
+![Customer Care RAG Pipeline](pipeline-diagram.png)
+
 ## Запуск из исходников
 
 Из корня проекта:
