@@ -23,6 +23,7 @@ METHODS = ("hybrid", "semantic", "bm25")
 COLLECTION_STEMS = {
     "paragraph": "chunks",
     "section": "chunks_section_cross_page",
+    "section_with_parent": "chunks_section_with_parent",
     "sliding_window": "chunks_sliding_window",
 }
 STRATEGIES = tuple(COLLECTION_STEMS)
@@ -252,10 +253,16 @@ def main():
         cli.error(f"Не удалось загрузить набор: {exc}")
     if not cases:
         cli.error("Набор вопросов пуст.")
+    available_strategies = [
+        strategy for strategy in STRATEGIES
+        if all(strategy in case["expected_chunks"] for case in cases.values())
+    ]
+    if not available_strategies:
+        cli.error("В эталоне нет стратегии с разметкой для всех вопросов.")
     collections = {}
     for model, settings in MODELS.items():
         default_collections = {}
-        for strategy in STRATEGIES:
+        for strategy in available_strategies:
             stem = COLLECTION_STEMS[strategy]
             default_override = getattr(args, f"{strategy}_collection") if model == args.embedding_model else None
             model_override = getattr(args, f"{strategy}_{settings.option_suffix}_collection")

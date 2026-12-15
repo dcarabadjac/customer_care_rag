@@ -4,8 +4,12 @@ import re
 from collections.abc import Iterable, Iterator
 from textwrap import wrap
 
-TEXT_STRATEGIES = ("paragraph", "sliding_window", "section")
+SECTION_STRATEGIES = ("section", "section_with_parent")
+TEXT_STRATEGIES = ("paragraph", "sliding_window", *SECTION_STRATEGIES)
 SECTION_START = re.compile(r"^\s*(?:\d+(?:\.\d+)*[.)]?|[IVXLCDM]+\.)\s+\D", re.IGNORECASE)
+
+NUMBERED_HEADING = re.compile(r"^(\d+(?:\.\d+)*)([.)]?)(?:\s+(\D.*))?$")
+PAGE_MARKER = re.compile(r"^(?:[_—–-]{3,}|\d+\s*/\s*\d+|P-Public)$", re.IGNORECASE)
 
 
 def _paragraph(text, max_chars):
@@ -49,16 +53,88 @@ def _sliding_window(text, max_chars, overlap_chars):
                 start = boundary + 1
 
 
-def section_page_parts(pages: Iterable[tuple[int, str]], max_chars: int) -> Iterator[tuple[str, list[int]]]:
-    """Split one document into sections and retain the source pages of each part."""
+def _section_lines(pages, *, recognize_standalone=False):
     section = []
     for page, text in pages:
         for line in text.strip().splitlines():
-            if SECTION_START.match(line) and any(content.strip() for content, _ in section):
-                yield from _section_parts(section, max_chars)
+            is_heading = SECTION_START.match(line) or (recognize_standalone and _section_number(line))
+            if is_heading and any(content.strip() for content, _ in section):
+                yield section
                 section = []
             section.append((line, page))
-    yield from _section_parts(section, max_chars)
+    if section:
+        yield section
+
+
+def _section_number(line):
+    match = NUMBERED_HEADING.fullmatch(line.strip())
+    if match is None:
+        return ()
+    number, punctuation, heading = match.groups()
+    if not heading and not punctuation and "." not in number:
+        return ()
+    return tuple(number.split("."))
+
+
+def _introduction(lines):
+    """Keep the heading and its first block of prose for descendant chunks."""
+    words = []
+    has_prose = False
+    for index, (line, page) in enumerate(lines):
+        if PAGE_MARKER.fullmatch(line.strip()):
+            break
+        if not line.strip() and has_prose:
+            break
+        if line.strip():
+            words.extend((word, page) for word in line.split())
+            has_prose |= index > 0
+    return words
+
+
+def _parent_prefix(ancestors, max_chars):
+    if not ancestors:
+        return "", set()
+    remaining = max_chars // 2
+    sections = []
+    pages = set()
+    for index, (_, intro) in enumerate(ancestors):
+        budget = remaining // (len(ancestors) - index) - 2
+        words = []
+        used = 0
+        for word, page in intro:
+            size = len(word) + bool(words)
+            if used + size > budget:
+                break
+            words.append(word)
+            pages.add(page)
+            used += size
+        if words:
+            sections.append(" ".join(words) + "\n\n")
+            remaining -= used + 2
+    return "".join(sections), pages
+
+
+def section_page_parts(
+    pages: Iterable[tuple[int, str]], max_chars: int, *, include_parents: bool = False,
+) -> Iterator[tuple[str, list[int]]]:
+    """Split one document into sections and retain the source pages of each part."""
+    ancestors = []
+    for section in _section_lines(pages, recognize_standalone=include_parents):
+        if not include_parents:
+            yield from _section_parts(section, max_chars)
+            continue
+
+        number = _section_number(section[0][0])
+        while ancestors:
+            parent, _ = ancestors[-1]
+            if len(parent) < len(number) and number[:len(parent)] == parent:
+                break
+            ancestors.pop()
+        prefix, parent_pages = _parent_prefix(ancestors, max_chars)
+        for text, child_pages in _section_parts(section, max_chars - len(prefix)):
+            yield prefix + text, sorted(parent_pages.union(child_pages))
+        if number:
+            ancestors.append((number, _introduction(section)))
 
 
 def _section_parts(lines, max_chars):
@@ -98,8 +174,10 @@ def validate_text_options(strategy: str, max_chars: int, overlap_chars: int) -> 
 def text_parts(text: str, strategy: str, max_chars: int, overlap_chars: int) -> Iterator[str]:
     if strategy == "sliding_window":
         yield from _sliding_window(text, max_chars, overlap_chars)
-    elif strategy == "section":
-        for part, _ in section_page_parts([(1, text)], max_chars):
+    elif strategy in SECTION_STRATEGIES:
+        for part, _ in section_page_parts(
+            [(1, text)], max_chars, include_parents=strategy == "section_with_parent",
+        ):
             yield part
     else:
         yield from _paragraph(text, max_chars)

@@ -6,7 +6,7 @@ import re
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
-from .text import section_page_parts, text_parts, validate_text_options
+from .text import SECTION_STRATEGIES, section_page_parts, text_parts, validate_text_options
 
 if TYPE_CHECKING:
     from parser_core.core import Table
@@ -169,7 +169,7 @@ def prepare_chunks(
             body = page.text
         if body is None:
             warnings.append(f"Стр. {page.number}: текст вне таблиц недоступен.")
-        if strategy == "section":
+        if strategy in SECTION_STRATEGIES:
             section_pages.append((page.number, body or ""))
         else:
             for index, text in enumerate(text_parts(body or "", strategy, max_chars, overlap_chars)):
@@ -179,10 +179,12 @@ def prepare_chunks(
             for index, text in enumerate(text_parts(page.note_block.preamble.text, strategy, max_chars, overlap_chars)):
                 chunks.append(_chunk(document.source, "text", (page.number, "tariff_rules", index, text_settings),
                                      text, [page.number], role="tariff_rules", strategy=strategy))
-    if strategy == "section":
+    if strategy in SECTION_STRATEGIES:
         sections = [
             _chunk(document.source, "text", ("document", index, text_settings), text, pages, strategy=strategy)
-            for index, (text, pages) in enumerate(section_page_parts(section_pages, max_chars))
+            for index, (text, pages) in enumerate(section_page_parts(
+                section_pages, max_chars, include_parents=strategy == "section_with_parent",
+            ))
         ]
         chunks = sections + chunks
     chunks.extend(_ordinary_tables(document, warnings))

@@ -103,14 +103,46 @@ class TextStrategyTests(TestCase):
         self.assertEqual(chunks[0][1], [4])
         self.assertTrue(all(page_numbers == [4, 5] for _, page_numbers in chunks[1:]))
 
+    def test_section_with_parent_keeps_hierarchy_across_pages(self):
+        from chunking.text import section_page_parts
+
+        pages = [
+            (3, "5. SMS-Notificări\n5.2. Abonarea se efectuează prin următoarele modalități:\n"
+                "____________________\n3/7"),
+            (4, "5.2.1. La deschiderea contului.\n5.2.2. La reemiterea cardului.\n"
+                "5.3. Dezabonarea.\n5.3.1. La sucursală.\n6. Tarife"),
+        ]
+        chunks = list(section_page_parts(pages, 200, include_parents=True))
+        renewal, pages = next((text, refs) for text, refs in chunks if "5.2.2." in text)
+        self.assertEqual(renewal, "5. SMS-Notificări\n\n5.2. Abonarea se efectuează "
+                         "prin următoarele modalități:\n\n5.2.2. La reemiterea cardului.")
+        self.assertEqual(pages, [3, 4])
+        cancellation = next(text for text, _ in chunks if "5.3.1." in text)
+        self.assertNotIn("5.2.", cancellation)
+        self.assertEqual(chunks[-1], ("6. Tarife", [4]))
+
+    def test_section_with_parent_limits_context_when_child_is_split(self):
+        from chunking.text import section_page_parts
+
+        chunks = list(section_page_parts([
+            (1, "1. Servicii"),
+            (2, "1.1.1. " + "Condiția se aplică numai la cerere. " * 12),
+        ], 75, include_parents=True))[1:]
+        self.assertGreater(len(chunks), 1)
+        for text, pages in chunks:
+            self.assertTrue(text.startswith("1. Servicii\n\n"))
+            self.assertLessEqual(len(text), 75)
+            self.assertEqual(pages, [1, 2])
+
     def test_strategies_keep_tariffs_identical(self):
         document = parse_source(next(DATA.glob("*categoria-premium*.pdf")))
         results = [prepare_chunks(document, strategy=strategy, max_chars=200, overlap_chars=40)
-                   for strategy in ("paragraph", "sliding_window", "section")]
+                   for strategy in ("paragraph", "sliding_window", "section", "section_with_parent")]
         fixed = [[chunk for chunk in result.chunks if chunk.metadata["kind"] != "text"] for result in results]
         self.assertEqual(fixed[0], fixed[1])
         self.assertEqual(fixed[0], fixed[2])
-        for result, strategy in zip(results, ("paragraph", "sliding_window", "section")):
+        self.assertEqual(fixed[0], fixed[3])
+        for result, strategy in zip(results, ("paragraph", "sliding_window", "section", "section_with_parent")):
             self.assertTrue(all(chunk.metadata["strategy"] == strategy
                                 for chunk in result.chunks if chunk.metadata["kind"] == "text"))
 
