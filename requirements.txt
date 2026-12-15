@@ -3,3 +3,4 @@ langchain-core==1.9.3
 langchain-openai
 langchain-community
 qdrant_client
+rank_bm25
