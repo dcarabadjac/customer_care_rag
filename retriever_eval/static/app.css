@@ -15,7 +15,8 @@ body { margin: 0; background: var(--paper); color: var(--ink); }
 button, select, input { font: inherit; color: inherit; }
 button, select, summary { cursor: pointer; }
 :focus-visible { outline: 3px solid #438366; outline-offset: 2px; }
-.topbar { padding: .8rem max(1.2rem, calc((100vw - 1320px) / 2)); min-height: 62px; display: flex; justify-content: space-between; align-items: center; gap: 1rem; border-bottom: 1px solid var(--border); background: var(--panel); }
+.aws-actions { align-items: center; overflow-wrap: anywhere; }
+.topbar { flex-wrap: wrap; padding: .8rem max(1.2rem, calc((100vw - 1320px) / 2)); min-height: 62px; display: flex; justify-content: space-between; align-items: center; gap: 1rem; border-bottom: 1px solid var(--border); background: var(--panel); }
 .brand { display: flex; align-items: center; gap: .65rem; font-weight: 700; }
 .mark { display: grid; place-items: center; border-radius: .55rem; width: 32px; height: 32px; background: var(--green); color: white; font-family: Georgia, serif; font-size: 1.2rem; }
 main { width: min(1320px, calc(100% - 2.4rem)); margin: 0 auto 3rem; }

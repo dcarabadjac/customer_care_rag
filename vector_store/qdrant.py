@@ -133,12 +133,12 @@ class QdrantVectorStore:
         )
         return updated
 
-    def search_stanza_keywords(self, text: str, *, limit: int, k: float = 1.2, b: float = 0.75) -> list[Chunk]:
+    def search_stanza_keywords(self, text: str, *, limit: int, prepared: bool = False, k: float = 1.2, b: float = 0.75) -> list[Chunk]:
         from .stanza_romanian import stanza_lemma_text
 
         if STANZA_TEXT not in self.client.get_collection(self.collection_name).payload_schema:
             raise MissingStanzaIndex(self.collection_name)
-        normalized = stanza_lemma_text(text)
+        normalized = text if prepared else stanza_lemma_text(text)
         if not normalized:
             return []
         return self._search_text(normalized, field=STANZA_TEXT, limit=limit, k=k, b=b)

@@ -16,6 +16,7 @@ const methods = {
   bm25_stanza_llm: "BM25 · Stanza + LLM",
 };
 const hybridMethods = ["hybrid", "hybrid_romanian", "hybrid_llm_expanded", "hybrid_stanza_llm"];
+const expandedMethods = ["bm25_llm_expanded", "hybrid_llm_expanded", "bm25_stanza_llm", "hybrid_stanza_llm"];
 const kinds = { text: "Текст", tariff: "Тариф", table: "Таблица" };
 const number = new Intl.NumberFormat("ru", { maximumFractionDigits: 3 });
 const percent = new Intl.NumberFormat("ru", { style: "percent", maximumFractionDigits: 1 });
@@ -34,6 +35,23 @@ async function request(url, options) {
   return data;
 }
 
+elements["reload-aws"].addEventListener("click", async () => {
+  const button = elements["reload-aws"];
+  const status = elements["aws-status"];
+  button.disabled = true;
+  status.textContent = "Загрузка…";
+  try {
+    await request("/api/reload-aws", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    });
+    status.textContent = "Ключ загружен из .env";
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
 function filtered() {
   const term = elements.query.value.trim().toLocaleLowerCase();
   return state.cases.filter(item =>
@@ -49,7 +67,7 @@ function strategies() {
 
 function controls() {
   const selected = strategies().length > 0;
-  const useRrfK = state.view === "questions" && hybridMethods.includes(elements.method.value);
+  const useRrfK = state.view !== "rrf" && hybridMethods.includes(elements.method.value);
   const rrfInput = elements["question-rrf-k"];
   elements["question-rrf-setting"].hidden = !useRrfK;
   rrfInput.disabled = state.running || !useRrfK || !state.cases.length;
@@ -186,6 +204,20 @@ async function search(id, strategy, method, model, dimensions, signal, rrfK) {
   } catch (error) {
     if (signal.aborted) throw error;
     return { strategy, error: error.message };
+  }
+}
+
+async function prepareEmbeddings(items, method, model, dimensions, signal) {
+  if (items.length < 2 || (!hybridMethods.includes(method) && method !== "semantic" && !expandedMethods.includes(method))) return;
+  try {
+    await request("/api/prepare-batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: items.map(item => item.id), method, embedding_model: model, dimensions }),
+      signal,
+    });
+  } catch (error) {
+    if (signal.aborted) throw error;
   }
 }
 
@@ -347,7 +379,7 @@ async function run(scope) {
   const model = elements["embedding-model"].value;
   const dimensions = Number(elements.dimensions.value);
   const input = elements["question-rrf-k"];
-  const useRrfK = !fullRun && hybridMethods.includes(method);
+  const useRrfK = hybridMethods.includes(method);
   if (useRrfK && !input.reportValidity()) return;
   const rrfK = useRrfK ? input.valueAsNumber : undefined;
   const modelLabel = `${model} (${dimensions})${useRrfK ? ` · rrf_k = ${rrfK}` : ""}`;
@@ -364,7 +396,11 @@ async function run(scope) {
   if (batch) startBatch(method, modelLabel, selected);
   if (batch || fullRun) showSummary(totals, processed, items.length, method, modelLabel, fullRun);
   try {
-    for (const item of items) {
+    for (let index = 0; index < items.length; index++) {
+      if (index % 20 === 0) {
+        await prepareEmbeddings(items.slice(index, index + 20), method, model, dimensions, signal);
+      }
+      const item = items[index];
       const results = await Promise.all(selected.map(strategy => search(item.id, strategy, method, model, dimensions, signal, rrfK)));
       if (batch) recordBatchResult(item, results);
       if (!fullRun && (!batch || item.id === state.selected)) showResults(item.id, method, modelLabel, results);
@@ -516,7 +552,11 @@ async function runRrf() {
   };
   showProgress();
   try {
-    for (const item of items) {
+    for (let index = 0; index < items.length; index++) {
+      if (index % 20 === 0) {
+        await prepareEmbeddings(items.slice(index, index + 20), method, model, dimensions, signal);
+      }
+      const item = items[index];
       await Promise.all(selected.map(async strategy => {
         const stats = totals[strategy];
         try {

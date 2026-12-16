@@ -12,12 +12,32 @@ def main():
     load_dotenv()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qdrant-url', default=os.getenv('QDRANT_URL', 'http://127.0.0.1:6333'))
-    parser.add_argument('--collection', action='append', required=True)
+    targets = parser.add_mutually_exclusive_group(required=True)
+    targets.add_argument('--collection', action='append')
+    targets.add_argument('--all', action='store_true', help='Process all collections in Qdrant')
+    parser.add_argument('--dry-run', action='store_true', help='List collections without modifying them')
     args = parser.parse_args()
     client = QdrantClient(url=args.qdrant_url, timeout=60)
     try:
-        for name in dict.fromkeys(args.collection):
-            print(f'{name}: updated {QdrantVectorStore(client, name).backfill_stanza_index()} points', flush=True)
+        names = (sorted(item.name for item in client.get_collections().collections)
+                 if args.all else list(dict.fromkeys(args.collection)))
+        failures = []
+        print(f'Collections: {len(names)}', flush=True)
+        for index, name in enumerate(names, 1):
+            print(f'[{index}/{len(names)}] {name}', flush=True)
+            if args.dry_run:
+                continue
+            try:
+                updated = QdrantVectorStore(client, name).backfill_stanza_index()
+            except Exception as exc:
+                if not args.all:
+                    raise
+                failures.append(name)
+                print(f'{name}: {exc}', flush=True)
+            else:
+                print(f'{name}: updated {updated} points', flush=True)
+        if failures:
+            raise SystemExit('Failed collections: ' + ', '.join(failures))
     finally:
         client.close()
 

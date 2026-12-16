@@ -1,19 +1,24 @@
 """Run the retriever evaluation interface on 127.0.0.1."""
 
 import argparse
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-from functools import lru_cache
+from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
 import os
 from pathlib import Path
+import sqlite3
 from threading import Lock
+from types import SimpleNamespace
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
-from embedding.providers import DEFAULT_MODEL, MODELS, create_embeddings
+from embedding.providers import COHERE_MODEL, DEFAULT_MODEL, MODELS, TITAN_MODEL, create_embeddings
 from retrieval.hybrid import DEFAULT_RRF_K
+from .database import DEFAULT_DB, QuestionDB
 from .query_expansion import QueryExpansionError, expand_question
 
 
@@ -40,14 +45,13 @@ PRIMARY_LIMIT = 5
 LIMIT = 10
 
 
-def load_cases(path):
-    cases = {}
-    with path.open(encoding="utf-8") as stream:
-        for line in stream:
-            if line.strip():
-                case = json.loads(line)
-                cases[case["id"]] = case
-    return cases
+def lemmas(database, question_id, text):
+    from vector_store.stanza_romanian import stanza_lemma_text
+
+    if database is None:
+        return stanza_lemma_text(text)
+    version = os.getenv("STANZA_CACHE_VERSION", "ro-v1")
+    return database.process(question_id, "stanza", text, version, stanza_lemma_text)
 
 
 def normalize_evidence(text):
@@ -105,32 +109,106 @@ class StanzaIndexUnavailable(Exception):
     pass
 
 
+_client_lock = Lock()
+
+
+def reload_aws(searches):
+    from dotenv import dotenv_values
+
+    values = dotenv_values(Path.cwd() / ".env", interpolate=False)
+    token = values.get("AWS_BEARER_TOKEN_BEDROCK")
+    if not token or not token.strip():
+        raise ValueError("Missing Bedrock token")
+    with _client_lock:
+        os.environ["AWS_BEARER_TOKEN_BEDROCK"] = token.strip()
+        for model in (COHERE_MODEL, TITAN_MODEL):
+            for search in searches.get(model, {}).values():
+                search._client = None
+
+
 class Search:
-    def __init__(self, qdrant_url, collections, embedding_model, aws_region=None, *, dimensions=None):
+    def __init__(self, qdrant_url, collections, embedding_model, aws_region=None, *, dimensions=None, database=None):
+        self.database = database
         self.qdrant_url = qdrant_url
         self.collections = collections
         self.embedding_model = embedding_model
+        if dimensions is None and database is not None:
+            dimensions = MODELS[embedding_model].dimensions
         self.dimensions = dimensions
         self.aws_region = aws_region
         self.embedding_lock = Lock()
+        self.embedding_cache = OrderedDict()
+        self._client = None
 
-    def embed_query(self, question):
+    def _lookup(self, entry):
+        if entry in self.embedding_cache:
+            self.embedding_cache.move_to_end(entry)
+            return self.embedding_cache[entry]
+        if self.database:
+            return self.database.vector(*entry, self.embedding_model, self.dimensions)
+
+    def embed_query(self, question, *, question_id=None):
+        entry = (question_id, question)
         with self.embedding_lock:
-            return self._embed_query(question)
+            vector = self._lookup(entry)
+            if vector is None:
+                vector = self._embedding_client().embed_query(question)
+                self._store_embeddings([entry], [vector])
+            return vector
 
-    @lru_cache(maxsize=128)
-    def _embed_query(self, question):
-        return self._embedding_client().embed_query(question)
+    def _store_embeddings(self, entries, vectors):
+        if len(entries) != len(vectors):
+            raise ValueError("Embedding provider returned an unexpected number of vectors")
+        if self.database:
+            self.database.save_vectors(entries, vectors, self.embedding_model, self.dimensions)
+        self.embedding_cache.update(zip(entries, vectors, strict=True))
+        while len(self.embedding_cache) > 256:
+            self.embedding_cache.popitem(last=False)
 
-    @lru_cache(maxsize=len(MODELS) + sum(len(model.alternate_dimensions) for model in MODELS.values()))
+    def prefetch_embeddings(self, questions, ids=None):
+        if ids is None:
+            ids = [None] * len(questions)
+        with self.embedding_lock:
+            entries = dict.fromkeys(zip(ids, questions, strict=True))
+            missing = [entry for entry in entries if self._lookup(entry) is None]
+            if not missing:
+                return
+            texts = [text for _, text in missing]
+            client = self._embedding_client()
+            if self.embedding_model == COHERE_MODEL:
+                vectors = client.embed_queries(texts)
+            elif self.embedding_model == TITAN_MODEL:
+                vectors = [client.embed_query(text) for text in texts]
+            else:
+                vectors = client.embed_documents(texts)
+            self._store_embeddings(missing, vectors)
+
+    def prepare_batch(self, cases, ids, method):
+        with ThreadPoolExecutor(max_workers=20) as pool:
+            prepared = pool.map(lambda key: self.prepare(key, cases[key]["question"], method), ids)
+            questions = [text for text, _ in prepared]
+        if method not in LEXICAL_METHODS:
+            self.prefetch_embeddings(questions, ids)
+
+    def prepare(self, question_id, question, method):
+        if method not in EXPANDED_METHODS:
+            return question, None
+        stanza = method in STANZA_METHODS
+        expanded = expand_question(question, lemma_mode=stanza, database=self.database,
+                                   question_id=question_id)
+        return expanded, lemmas(self.database, question_id, expanded) if stanza else None
+
     def _embedding_client(self):
-        return create_embeddings(
-            self.embedding_model, dimensions=self.dimensions, aws_region=self.aws_region,
-            openai_options={"request_timeout": 30, "max_retries": 0},
-        )
+        with _client_lock:
+            if self._client is None:
+                self._client = create_embeddings(
+                    self.embedding_model, dimensions=self.dimensions, aws_region=self.aws_region,
+                    openai_options={"request_timeout": 30, "max_retries": 0},
+                )
+            return self._client
 
     def __call__(self, question, strategy, method, *, rrf_values=None, rrf_k=DEFAULT_RRF_K,
-                 expansion_result=None):
+                 expansion_result=None, question_id=None):
         from qdrant_client import QdrantClient
 
         from retrieval import hybrid_search
@@ -143,18 +221,26 @@ class Search:
             if not client.collection_exists(collection):
                 raise MissingCollection(collection)
             store = QdrantVectorStore(client, collection)
+            model = self
+            if self.database:
+                model = SimpleNamespace(embed_query=partial(self.embed_query, question_id=question_id))
             retrieval_question = question
             keyword_search = store.search_keywords
             if method in ("bm25_romanian", "hybrid_romanian"):
                 keyword_search = store.search_romanian_keywords
             elif method in EXPANDED_METHODS:
-                retrieval_question = (expand_question(question, lemma_mode=True)
-                                      if method in STANZA_METHODS else expand_question(question))
+                retrieval_question, normalized = self.prepare(question_id, question, method)
                 if expansion_result is not None:
                     expansion_result["expanded_question"] = retrieval_question
-                keyword_search = store.search_stanza_keywords if method in STANZA_METHODS else store.search_romanian_keywords
+                    if normalized is not None:
+                        expansion_result["normalized_question"] = normalized
+                if normalized is None:
+                    keyword_search = store.search_romanian_keywords
+                else:
+                    def keyword_search(text, *, limit):
+                        return store.search_stanza_keywords(normalized, limit=limit, prepared=True)
             if rrf_values is not None:
-                candidates = hybrid_candidates(retrieval_question, self, store, keyword_search)
+                candidates = hybrid_candidates(retrieval_question, model, store, keyword_search)
                 return {
                     k: [asdict(hit) for hit in fuse_rrf(*candidates, limit=PRIMARY_LIMIT, rrf_k=k)]
                     for k in rrf_values
@@ -163,9 +249,9 @@ class Search:
                 chunks = keyword_search(retrieval_question, limit=LIMIT)
                 return [{"chunk": asdict(chunk), "score": None} for chunk in chunks]
             if method == "semantic":
-                hits = store.search(self.embed_query(question), limit=LIMIT)
+                hits = store.search(model.embed_query(question), limit=LIMIT)
             else:
-                hits = hybrid_search(retrieval_question, self, store, keyword_search, limit=LIMIT, rrf_k=rrf_k)
+                hits = hybrid_search(retrieval_question, model, store, keyword_search, limit=LIMIT, rrf_k=rrf_k)
             return [asdict(hit) for hit in hits]
         except MissingRomanianIndex as exc:
             raise RomanianIndexUnavailable(collection) from exc
@@ -175,7 +261,7 @@ class Search:
             client.close()
 
 
-def create_handler(cases, collections, searches, default_model):
+def create_handler(cases, collections, searches, default_model, database=None):
     model_collections = {model: variants[MODELS[model].dimensions] for model, variants in collections.items()}
     catalog = [
         {name: case[name] for name in ("id", "question", "language", "kind")}
@@ -218,7 +304,7 @@ def create_handler(cases, collections, searches, default_model):
                     from vector_store.stanza_romanian import stanza_lemma_text
 
                     normalize_chunk = stanza_lemma_text
-                    normalize_question = stanza_lemma_text
+                    normalize_question = partial(lemmas, database, url.path.split("/")[-1])
                     normalization_label = "Stanza"
                 else:
                     from vector_store.romanian import normalized_ro_text
@@ -244,7 +330,7 @@ def create_handler(cases, collections, searches, default_model):
                 self.respond({"error": "Маршрут не найден."}, 404)
 
         def do_POST(self):
-            if self.path not in ("/api/search", "/api/rrf"):
+            if self.path not in ("/api/search", "/api/rrf", "/api/prepare-batch", "/api/reload-aws"):
                 self.respond({"error": "Маршрут не найден."}, 404)
                 return
             if self.headers.get_content_type() != "application/json":
@@ -255,6 +341,33 @@ def create_handler(cases, collections, searches, default_model):
                 if not 0 < length <= 4096:
                     raise ValueError
                 request = json.loads(self.rfile.read(length))
+                if self.path == "/api/reload-aws":
+                    try:
+                        reload_aws(searches)
+                    except (ValueError, OSError):
+                        self.respond({"error": "Проверьте AWS_BEARER_TOKEN_BEDROCK в .env."}, 400)
+                        return
+                    self.respond({"ok": True})
+                    return
+                if self.path == "/api/prepare-batch":
+                    ids = request["ids"]
+                    method = request["method"]
+                    model = request["embedding_model"]
+                    dimensions = request["dimensions"]
+                    if (not isinstance(ids, list) or not 1 <= len(ids) <= 20
+                            or any(not isinstance(item, str) or item not in cases for item in ids)
+                            or method not in (*HYBRID_METHODS, "semantic", *EXPANDED_METHODS) or model not in searches
+                            or type(dimensions) is not int or dimensions not in searches[model]):
+                        raise ValueError
+                    search = searches[model][dimensions]
+                    try:
+                        search.prepare_batch(cases, ids, method)
+                    except Exception as exc:
+                        logging.warning("Batch embedding preparation failed (%s)", type(exc).__name__)
+                        self.respond({"error": "Не удалось подготовить пакет эмбеддингов."}, 502)
+                        return
+                    self.respond({"prepared": len(ids)})
+                    return
                 case = cases[request["id"]]
                 strategy, method = request["strategy"], request["method"]
                 model = request.get("embedding_model", default_model)
@@ -286,6 +399,7 @@ def create_handler(cases, collections, searches, default_model):
                 search = searches[model][dimensions]
                 expansion_result = {}
                 options = {"expansion_result": expansion_result} if method in EXPANDED_METHODS else {}
+                options["question_id"] = case["id"]
                 if rrf_values is None:
                     hits = search(case["question"], strategy, method, rrf_k=rrf_k, **options)
                 else:
@@ -325,7 +439,6 @@ def create_handler(cases, collections, searches, default_model):
             if method in STANZA_METHODS:
                 from vector_store.stanza_romanian import stanza_lemma_text
 
-                normalization["normalized_question"] = stanza_lemma_text(expansion_result["expanded_question"])
                 for hit in hits:
                     hit["normalized_text"] = stanza_lemma_text(hit["chunk"]["embedding_text"])
             elif method in ("bm25_romanian", "hybrid_romanian", *EXPANDED_METHODS):
@@ -360,7 +473,10 @@ def main():
 
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--port", type=int, default=8090)
-    cli.add_argument("--cases", type=Path, default=Path("eval/retriever_questions.jsonl"))
+    cli.add_argument("--prepare", choices=METHODS, help="Prepare all questions and exit without Qdrant")
+    cli.add_argument("--dimensions", type=int, help="Embedding dimensions for --prepare")
+    cli.add_argument("--database", type=Path, default=DEFAULT_DB)
+    cli.add_argument("--cases", type=Path, help="Replace the database dataset from JSONL")
     cli.add_argument("--qdrant-url", default=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"))
     cli.add_argument("--embedding-model", choices=MODELS, default=DEFAULT_MODEL)
     cli.add_argument("--aws-region", help="AWS region for Amazon Bedrock")
@@ -371,8 +487,9 @@ def main():
             cli.add_argument(f"--{option}-{settings.option_suffix}-collection")
     args = cli.parse_args()
     try:
-        cases = load_cases(args.cases)
-    except (OSError, ValueError, KeyError) as exc:
+        database = QuestionDB(args.database)
+        cases = database.load(args.cases)
+    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
         cli.error(f"Не удалось загрузить набор: {exc}")
     if not cases:
         cli.error("Набор вопросов пуст.")
@@ -397,12 +514,25 @@ def main():
             }
     searches = {
         model: {
-            size: Search(args.qdrant_url, names, model, args.aws_region, dimensions=size)
+            size: Search(args.qdrant_url, names, model, args.aws_region, dimensions=size, database=database)
             for size, names in variants.items()
         }
         for model, variants in collections.items()
     }
-    handler = create_handler(cases, collections, searches, args.embedding_model)
+    if args.prepare:
+        size = args.dimensions if args.dimensions is not None else MODELS[args.embedding_model].dimensions
+        if size not in searches[args.embedding_model]:
+            cli.error("Неподдерживаемая размерность для выбранной модели.")
+        search = searches[args.embedding_model][size]
+        ids = list(cases)
+        for start in range(0, len(ids), 20):
+            batch = ids[start:start + 20]
+            search.prepare_batch(cases, batch, args.prepare)
+            print(f"Подготовлено {start + len(batch)}/{len(ids)}", flush=True)
+        return
+    if args.dimensions is not None:
+        cli.error("--dimensions используется только с --prepare")
+    handler = create_handler(cases, collections, searches, args.embedding_model, database)
     try:
         server = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
     except OSError as exc:

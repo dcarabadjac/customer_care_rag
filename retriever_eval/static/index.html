@@ -10,7 +10,11 @@
 <body>
   <header class="topbar">
     <div class="brand"><span class="mark" aria-hidden="true">R</span> Customer Care RAG</div>
-    <span id="dataset-size" class="muted"></span>
+    <div class="actions aws-actions">
+      <span id="dataset-size" class="muted"></span>
+      <button id="reload-aws" type="button" title="Загрузить токен Amazon Bedrock из .env">Обновить ключ AWS</button>
+      <span id="aws-status" role="status" class="muted"></span>
+    </div>
   </header>
   <main>
     <header class="intro">

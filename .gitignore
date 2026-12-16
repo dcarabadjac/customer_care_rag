@@ -9,3 +9,4 @@ dist/
 /parsed/
 /.env
 /eval/retriever_questions.jsonl
+/data/questions.sqlite3*

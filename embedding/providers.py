@@ -71,6 +71,12 @@ class BedrockCohereEmbeddings:
     def embed_query(self, text: str) -> list[float]:
         return self._embed([text], "search_query")[0]
 
+    def embed_queries(self, texts: list[str]) -> list[list[float]]:
+        vectors = []
+        for start in range(0, len(texts), COHERE_BATCH_LIMIT):
+            vectors.extend(self._embed(texts[start:start + COHERE_BATCH_LIMIT], "search_query"))
+        return vectors
+
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         vectors = []
         for start in range(0, len(texts), COHERE_BATCH_LIMIT):
@@ -111,7 +117,7 @@ def create_embeddings(model_id, *, dimensions=None, aws_region=None, openai_opti
     import boto3
     from botocore.config import Config
 
-    client = boto3.client(
+    client = boto3.Session().client(
         "bedrock-runtime",
         region_name=aws_region or os.getenv("AWS_REGION"),
         config=Config(connect_timeout=5, read_timeout=30, retries={"mode": "standard", "total_max_attempts": 3}),
