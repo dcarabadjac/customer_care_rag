@@ -25,6 +25,7 @@
       <button id="question-view" type="button" aria-pressed="true">Вопросы</button>
       <button id="statistics-view" type="button" aria-pressed="false">Общая статистика</button>
       <button id="rrf-view" type="button" aria-pressed="false">RRF Inspection</button>
+      <a class="noise-link" href="/noise">Устойчивость к шуму</a>
     </nav>
     <div class="workbench" id="workbench">
       <aside class="panel sidebar" id="sidebar">
@@ -33,6 +34,7 @@
         <input id="query" type="search" placeholder="Найти вопрос или ID">
         <div class="filters">
           <label>Язык<select id="language"><option value="">Все</option><option value="ro">RO</option><option value="ru">RU</option></select></label>
+          <label>Состав<select id="scope"><option value="">Все вопросы</option><option value="compound">Составные</option><option value="original">Исходные</option></select></label>
           <label>Тип<select id="kind"><option value="">Все</option><option value="text">Текст</option><option value="tariff">Тариф</option><option value="table">Таблица</option></select></label>
         </div>
         <ul id="questions" class="questions" aria-label="Вопросы набора"></ul>
@@ -44,17 +46,62 @@
             <legend>Стратегии чанкинга</legend>
             <div id="strategies" class="strategies"></div>
           </fieldset>
+          <div id="comparison" hidden>
+            <div class="filters">
+              <label>Состав<select id="stats-scope"><option value="">Все вопросы</option><option value="compound">Составные</option><option value="original">Исходные</option></select></label>
+          <label>Тип вопроса
+                <select id="stats-kind">
+                  <option value="">Все типы</option>
+                  <option value="tariff">Тарифы</option>
+                  <option value="other">Не тарифы</option>
+                </select>
+              </label>
+              <label>Язык вопросов
+                <select id="stats-language">
+                  <option value="">Все языки</option>
+                  <option value="ro">Румынский (RO)</option>
+                  <option value="ru">Русский (RU)</option>
+                </select>
+              </label>
+            </div>
+            <p class="muted">Фильтры сразу обновляют загруженные результаты. При запуске поиск выполняется только для выбранной группы. «Не тарифы» включает тексты и таблицы.</p>
+            <fieldset><legend>Методы поиска</legend><div id="compare-methods" class="strategies"></div></fieldset>
+            <fieldset><legend>Модели эмбеддингов и размерность</legend><div id="compare-models" class="strategies"></div></fieldset>
+            <p class="muted">BM25 не использует векторы. Для каждого режима BM25 проверяется одна коллекция на стратегию, выбранная по первой отмеченной модели.</p>
+            <label><input id="force-statistics" type="checkbox"> Пересчитать статистику, игнорируя сохранённые результаты</label>
+            <p class="muted">После переиндексации коллекции под тем же именем включите пересчёт.</p>
+            <p id="compare-count" class="muted"></p>
+          </div>
+          <fieldset id="rerank-settings">
+            <legend>Локальное ранжирование · BGE v2-m3</legend>
+            <div class="actions">
+              <label>Режим
+                <select id="rerank-mode">
+                  <option value="off">Без BGE</option>
+                  <option value="on">С BGE</option>
+                  <option value="llm">LLM Router</option>
+                  <option value="both" hidden>Сравнить без BGE и с BGE</option>
+                  <option value="oracle" hidden>Oracle Router</option>
+                  <option value="compare-llm" hidden>Сравнить без BGE, с BGE, Oracle и LLM Router</option>
+                  <option value="all" hidden>Сравнить без BGE, с BGE и Oracle</option>
+                </select>
+              </label>
+              <label>Кандидатов
+                <select id="rerank-depth" disabled>
+                  <option>10</option><option selected>20</option><option>30</option><option>50</option>
+                </select>
+              </label>
+              <button id="unload-reranker" type="button">Выгрузить BGE из памяти</button>
+            </div>
+            <p id="rerank-note" class="muted" role="status"></p>
+          </fieldset>
           <div class="run-bar">
             <label class="method">Метод поиска
               <select id="method">
                 <option value="hybrid">Гибридный · RRF</option>
-                <option value="hybrid_romanian">Гибридный · нормализация RO</option>
-                <option value="hybrid_llm_expanded">Гибридный · LLM-расширение вопроса</option>
                 <option value="hybrid_stanza_llm">Гибридный · Stanza + LLM</option>
                 <option value="semantic">Векторный</option>
                 <option value="bm25">BM25</option>
-                <option value="bm25_romanian">BM25 · нормализация RO</option>
-                <option value="bm25_llm_expanded">BM25 · LLM-расширение вопроса</option>
                 <option value="bm25_stanza_llm">BM25 · Stanza + LLM</option>
               </select>
             </label>
@@ -70,7 +117,7 @@
             <div class="actions">
               <button id="batch" type="button" disabled>Прогнать выборку</button>
               <button id="run" class="primary" type="button" disabled>Проверить вопрос</button>
-              <button id="run-all" class="primary" type="button" disabled hidden>Прогнать все вопросы</button>
+              <button id="run-all" class="primary" type="button" disabled hidden>Запустить сравнение</button>
               <button id="run-rrf" class="primary" type="button" disabled hidden>Построить график</button>
               <button id="stop" type="button" hidden>Остановить</button>
             </div>
@@ -97,10 +144,19 @@
           </details>
         </section>
         <section id="statistics" class="panel results" aria-labelledby="statistics-title" hidden>
-          <div class="panel-title"><h2 id="statistics-title">Статистика по всему набору</h2>
+          <div class="panel-title"><h2 id="statistics-title">Статистика по выбранным вопросам</h2>
             <span class="counter" id="statistics-size"></span>
           </div>
-          <p id="statistics-note" class="muted">Выберите метод и стратегии, затем запустите полный прогон.</p>
+          <fieldset>
+            <legend>Графики Hit@5 и MRR@5</legend>
+            <div class="strategies">
+              <label><input type="checkbox" id="show-chart" checked> По моделям эмбеддингов</label>
+              <label><input type="checkbox" id="show-method-chart" checked> По режимам поиска</label>
+            </div>
+          </fieldset>
+          <p id="statistics-note" class="muted">Выберите методы, модели и стратегии, затем запустите прогон.</p>
+          <div id="router-report" hidden></div>
+          <div id="comparison-charts"></div>
           <div id="statistics-table" class="table-wrap"></div>
           <dl class="metric-definitions">
             <dt>Hit@5</dt>

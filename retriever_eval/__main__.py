@@ -18,20 +18,25 @@ from urllib.parse import parse_qs, urlsplit
 
 from embedding.providers import COHERE_MODEL, DEFAULT_MODEL, MODELS, TITAN_MODEL, create_embeddings
 from retrieval.hybrid import DEFAULT_RRF_K
+from retrieval.reranker import LocalReranker, RerankError
 from .database import DEFAULT_DB, QuestionDB
+from .statistics import StatisticsCache
+from .noise import VARIANTS, dataset, evaluate
+from .router import RouterError, route_batch
 from .query_expansion import QueryExpansionError, expand_question
 
 
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
     "/": ("index.html", "text/html"),
+    "/noise": ("noise.html", "text/html"),
+    "/noise.js": ("noise.js", "text/javascript"),
     "/app.js": ("app.js", "text/javascript"),
     "/app.css": ("app.css", "text/css"),
 }
-HYBRID_METHODS = ("hybrid", "hybrid_romanian", "hybrid_llm_expanded", "hybrid_stanza_llm")
-LEXICAL_METHODS = ("bm25", "bm25_romanian", "bm25_llm_expanded", "bm25_stanza_llm")
+HYBRID_METHODS = ("hybrid", "hybrid_stanza_llm")
+LEXICAL_METHODS = ("bm25", "bm25_stanza_llm")
 STANZA_METHODS = ("bm25_stanza_llm", "hybrid_stanza_llm")
-EXPANDED_METHODS = ("bm25_llm_expanded", "hybrid_llm_expanded", *STANZA_METHODS)
 METHODS = (*HYBRID_METHODS, "semantic", *LEXICAL_METHODS)
 DEFAULT_RRF_VALUES = (0, 1, 5, 10, 20, 40, 60, 100, 200)
 COLLECTION_STEMS = {
@@ -98,10 +103,6 @@ def grade(case, strategy, hits):
 
 
 class MissingCollection(Exception):
-    pass
-
-
-class RomanianIndexUnavailable(Exception):
     pass
 
 
@@ -184,19 +185,19 @@ class Search:
             self._store_embeddings(missing, vectors)
 
     def prepare_batch(self, cases, ids, method):
-        with ThreadPoolExecutor(max_workers=20) as pool:
-            prepared = pool.map(lambda key: self.prepare(key, cases[key]["question"], method), ids)
-            questions = [text for text, _ in prepared]
+        questions = [cases[key]["question"] for key in ids]
+        if method in STANZA_METHODS:
+            with ThreadPoolExecutor(max_workers=20) as pool:
+                list(pool.map(partial(self.prepare, method=method), ids, questions))
         if method not in LEXICAL_METHODS:
             self.prefetch_embeddings(questions, ids)
 
     def prepare(self, question_id, question, method):
-        if method not in EXPANDED_METHODS:
+        if method not in STANZA_METHODS:
             return question, None
-        stanza = method in STANZA_METHODS
-        expanded = expand_question(question, lemma_mode=stanza, database=self.database,
+        expanded = expand_question(question, lemma_mode=True, database=self.database,
                                    question_id=question_id)
-        return expanded, lemmas(self.database, question_id, expanded) if stanza else None
+        return expanded, lemmas(self.database, question_id, expanded)
 
     def _embedding_client(self):
         with _client_lock:
@@ -208,12 +209,14 @@ class Search:
             return self._client
 
     def __call__(self, question, strategy, method, *, rrf_values=None, rrf_k=DEFAULT_RRF_K,
-                 expansion_result=None, question_id=None):
+                 expansion_result=None, question_id=None, limit=LIMIT):
+        if method not in METHODS:
+            raise ValueError("Unknown search method")
         from qdrant_client import QdrantClient
 
         from retrieval import hybrid_search
         from retrieval.hybrid import fuse_rrf, hybrid_candidates
-        from vector_store.qdrant import MissingRomanianIndex, MissingStanzaIndex, QdrantVectorStore
+        from vector_store.qdrant import MissingStanzaIndex, QdrantVectorStore
 
         client = QdrantClient(url=self.qdrant_url, timeout=10)
         try:
@@ -224,37 +227,31 @@ class Search:
             model = self
             if self.database:
                 model = SimpleNamespace(embed_query=partial(self.embed_query, question_id=question_id))
-            retrieval_question = question
             keyword_search = store.search_keywords
-            if method in ("bm25_romanian", "hybrid_romanian"):
-                keyword_search = store.search_romanian_keywords
-            elif method in EXPANDED_METHODS:
-                retrieval_question, normalized = self.prepare(question_id, question, method)
+            if method in STANZA_METHODS:
+                expanded, normalized = self.prepare(question_id, question, method)
                 if expansion_result is not None:
-                    expansion_result["expanded_question"] = retrieval_question
-                    if normalized is not None:
-                        expansion_result["normalized_question"] = normalized
-                if normalized is None:
-                    keyword_search = store.search_romanian_keywords
-                else:
-                    def keyword_search(text, *, limit):
-                        return store.search_stanza_keywords(normalized, limit=limit, prepared=True)
+                    expansion_result["expanded_question"] = expanded
+                    expansion_result["normalized_question"] = normalized
+
+                def keyword_search(text, *, limit):
+                    return store.search_stanza_keywords(normalized, limit=limit, prepared=True)
+
             if rrf_values is not None:
-                candidates = hybrid_candidates(retrieval_question, model, store, keyword_search)
+                candidates = hybrid_candidates(question, model, store, keyword_search)
                 return {
                     k: [asdict(hit) for hit in fuse_rrf(*candidates, limit=PRIMARY_LIMIT, rrf_k=k)]
                     for k in rrf_values
                 }
             if method in LEXICAL_METHODS:
-                chunks = keyword_search(retrieval_question, limit=LIMIT)
+                chunks = keyword_search(question, limit=limit)
                 return [{"chunk": asdict(chunk), "score": None} for chunk in chunks]
             if method == "semantic":
-                hits = store.search(model.embed_query(question), limit=LIMIT)
+                hits = store.search(model.embed_query(question), limit=limit)
             else:
-                hits = hybrid_search(retrieval_question, model, store, keyword_search, limit=LIMIT, rrf_k=rrf_k)
+                hits = hybrid_search(question, model, store, keyword_search, limit=limit, rrf_k=rrf_k,
+                                     candidate_limit=max(20, limit))
             return [asdict(hit) for hit in hits]
-        except MissingRomanianIndex as exc:
-            raise RomanianIndexUnavailable(collection) from exc
         except MissingStanzaIndex as exc:
             raise StanzaIndexUnavailable(collection) from exc
         finally:
@@ -262,9 +259,13 @@ class Search:
 
 
 def create_handler(cases, collections, searches, default_model, database=None):
+    statistics = StatisticsCache(database, cases) if database else None
+    reranker = LocalReranker(database) if database else None
     model_collections = {model: variants[MODELS[model].dimensions] for model, variants in collections.items()}
+    noise_rows = {v: dataset(cases, v) for v in VARIANTS}
     catalog = [
-        {name: case[name] for name in ("id", "question", "language", "kind")}
+        {**{name: case[name] for name in ("id", "question", "language", "kind")},
+         "scope": "compound" if case.get("components") else "original"}
         for case in cases.values()
     ]
 
@@ -276,7 +277,7 @@ def create_handler(cases, collections, searches, default_model, database=None):
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(raw)
 
@@ -286,6 +287,12 @@ def create_handler(cases, collections, searches, default_model, database=None):
             if asset:
                 filename, content_type = asset
                 self.respond((STATIC / filename).read_bytes(), content_type=content_type)
+            elif url.path == "/api/noise":
+                variant = parse_qs(url.query).get("variant", ["base"])[0]
+                if variant not in noise_rows:
+                    self.respond({"error": "Неизвестный набор"}, 400)
+                    return
+                self.respond(list(noise_rows[variant].values()))
             elif url.path == "/api/cases":
                 self.respond({
                     "cases": catalog,
@@ -330,7 +337,7 @@ def create_handler(cases, collections, searches, default_model, database=None):
                 self.respond({"error": "Маршрут не найден."}, 404)
 
         def do_POST(self):
-            if self.path not in ("/api/search", "/api/rrf", "/api/prepare-batch", "/api/reload-aws"):
+            if self.path not in ("/api/search", "/api/rrf", "/api/prepare-batch", "/api/reload-aws", "/api/statistics", "/api/unload-reranker", "/api/route", "/api/noise"):
                 self.respond({"error": "Маршрут не найден."}, 404)
                 return
             if self.headers.get_content_type() != "application/json":
@@ -341,6 +348,37 @@ def create_handler(cases, collections, searches, default_model, database=None):
                 if not 0 < length <= 4096:
                     raise ValueError
                 request = json.loads(self.rfile.read(length))
+                if self.path in ("/api/route", "/api/noise"):
+                    ids = request["ids"]
+                    if (not database or not isinstance(ids, list) or not 1 <= len(ids) <= 20
+                            or any(not isinstance(key, str) or key not in cases for key in ids)):
+                        raise ValueError
+                    if self.path == "/api/noise":
+                        rows = noise_rows[request.get("variant", "base")]
+                        if any(key not in rows for key in ids):
+                            raise ValueError
+                        mode = request["mode"]
+                        if mode not in ("clean", "noisy", "corrected"):
+                            raise ValueError
+                        try:
+                            self.respond(evaluate(cases, rows, ids, mode, searches[COHERE_MODEL][1536],
+                                                  statistics, reranker, grade,
+                                                  cache_only=request.get("online") is not True))
+                        except (RouterError, QueryExpansionError, RerankError) as exc:
+                            self.respond({"error": str(exc)}, 502)
+                        except Exception as exc:
+                            self.respond({"error": f"Ошибка эксперимента ({type(exc).__name__}). Проверьте Qdrant, Stanza, Bedrock и OpenAI."}, 502)
+                        return
+                    try:
+                        self.respond(route_batch(database, {key: cases[key]["question"] for key in ids}))
+                    except RouterError as exc:
+                        self.respond({"error": str(exc)}, 502)
+                    return
+                if self.path == "/api/unload-reranker":
+                    if reranker:
+                        reranker.unload()
+                    self.respond({"ok": True})
+                    return
                 if self.path == "/api/reload-aws":
                     try:
                         reload_aws(searches)
@@ -356,7 +394,7 @@ def create_handler(cases, collections, searches, default_model, database=None):
                     dimensions = request["dimensions"]
                     if (not isinstance(ids, list) or not 1 <= len(ids) <= 20
                             or any(not isinstance(item, str) or item not in cases for item in ids)
-                            or method not in (*HYBRID_METHODS, "semantic", *EXPANDED_METHODS) or model not in searches
+                            or method not in (*HYBRID_METHODS, "semantic", *STANZA_METHODS) or model not in searches
                             or type(dimensions) is not int or dimensions not in searches[model]):
                         raise ValueError
                     search = searches[model][dimensions]
@@ -368,7 +406,8 @@ def create_handler(cases, collections, searches, default_model, database=None):
                         return
                     self.respond({"prepared": len(ids)})
                     return
-                case = cases[request["id"]]
+                if self.path != "/api/statistics":
+                    case = cases[request["id"]]
                 strategy, method = request["strategy"], request["method"]
                 model = request.get("embedding_model", default_model)
                 if strategy not in STRATEGIES or method not in METHODS or model not in searches:
@@ -380,10 +419,27 @@ def create_handler(cases, collections, searches, default_model, database=None):
                 rrf_values = None
                 rrf_k = request.get("rrf_k", DEFAULT_RRF_K)
                 if "rrf_k" in request and (
-                    self.path != "/api/search" or method not in HYBRID_METHODS
+                    self.path not in ("/api/search", "/api/statistics") or method not in HYBRID_METHODS
                     or type(rrf_k) is not int or not 0 <= rrf_k <= 10_000
                 ):
                     raise ValueError
+                depth = request.get("rerank_candidates", 0)
+                if type(depth) is not int or depth not in (0, 10, 20, 30, 50):
+                    raise ValueError
+                if depth and (not reranker or self.path == "/api/rrf"):
+                    raise ValueError
+                cache_key = None
+                if statistics and (self.path == "/api/statistics" or request.get("metrics_only") is True):
+                    cache_key = statistics.key(
+                        searches[model][dimensions].qdrant_url, collection, strategy, method, model,
+                        dimensions, rrf_k if method in HYBRID_METHODS else None, depth,
+                    )
+                if self.path == "/api/statistics":
+                    if not cache_key:
+                        raise ValueError
+                    cached, source = statistics.read(cache_key)
+                    self.respond({"results": cached, "source": source})
+                    return
                 if self.path == "/api/rrf":
                     values = request.get("rrf_values", list(DEFAULT_RRF_VALUES))
                     if (method not in HYBRID_METHODS or not isinstance(values, list)
@@ -391,6 +447,9 @@ def create_handler(cases, collections, searches, default_model, database=None):
                             or any(type(k) is not int or not 0 <= k <= 10_000 for k in values)):
                         raise ValueError
                     rrf_values = sorted(set(values))
+            except sqlite3.Error:
+                self.respond({"error": "Не удалось прочитать статистику SQLite."}, 500)
+                return
             except (ValueError, TypeError, KeyError):
                 self.respond({"error": "Некорректный вопрос, стратегия, метод поиска или параметры эмбеддингов/RRF."}, 400)
                 return
@@ -398,21 +457,21 @@ def create_handler(cases, collections, searches, default_model, database=None):
             try:
                 search = searches[model][dimensions]
                 expansion_result = {}
-                options = {"expansion_result": expansion_result} if method in EXPANDED_METHODS else {}
+                options = {"expansion_result": expansion_result} if method in STANZA_METHODS else {}
                 options["question_id"] = case["id"]
                 if rrf_values is None:
+                    if depth:
+                        options["limit"] = depth
                     hits = search(case["question"], strategy, method, rrf_k=rrf_k, **options)
+                    if depth:
+                        hits = reranker.rank(case["question"], hits, LIMIT)
                 else:
                     sweeps = search(case["question"], strategy, method, rrf_values=rrf_values, **options)
-            except QueryExpansionError as exc:
+            except (QueryExpansionError, RerankError) as exc:
                 self.respond({"error": str(exc)}, 502)
                 return
             except MissingCollection:
                 self.respond({"error": f"Коллекция {collection} для {model} ({dimensions}) отсутствует в Qdrant."}, 503)
-                return
-            except RomanianIndexUnavailable:
-                self.respond({"error": f"В {collection} нет индекса нормализации RO. Выполните "
-                              f"python -m indexing.romanian_bm25 --collection {collection}."}, 503)
                 return
             except StanzaIndexUnavailable:
                 self.respond({"error": f"В {collection} нет индекса Stanza. Выполните "
@@ -435,20 +494,23 @@ def create_handler(cases, collections, searches, default_model, database=None):
                 })
                 return
             metrics = grade(case, strategy, hits)
-            normalization = {}
+            if request.get("metrics_only") is True:
+                if cache_key:
+                    try:
+                        statistics.save(cache_key, case["id"], metrics)
+                    except sqlite3.Error:
+                        self.respond({"error": "Не удалось сохранить статистику в SQLite."}, 500)
+                        return
+                self.respond({"metrics": metrics})
+                return
             if method in STANZA_METHODS:
                 from vector_store.stanza_romanian import stanza_lemma_text
 
-                for hit in hits:
-                    hit["normalized_text"] = stanza_lemma_text(hit["chunk"]["embedding_text"])
-            elif method in ("bm25_romanian", "hybrid_romanian", *EXPANDED_METHODS):
-                from vector_store.romanian import normalized_ro_text
-
-                normalization["normalized_question"] = normalized_ro_text(
-                    expansion_result.get("expanded_question", case["question"])
-                )
-                for hit in hits:
-                    hit["normalized_text"] = normalized_ro_text(hit["chunk"]["embedding_text"])
+                try:
+                    for hit in hits:
+                        hit["normalized_text"] = stanza_lemma_text(hit["chunk"]["embedding_text"])
+                except Exception as exc:
+                    logging.warning("Stanza display failed for %s/%s (%s)", case["id"], strategy, type(exc).__name__)
             self.respond({
                 "hits": hits,
                 "metrics": metrics,
@@ -456,7 +518,6 @@ def create_handler(cases, collections, searches, default_model, database=None):
                 "dimensions": dimensions,
                 "collection": collection,
                 **expansion_result,
-                **normalization,
                 **({"rrf_k": rrf_k} if method in HYBRID_METHODS else {}),
             })
 
@@ -472,6 +533,9 @@ def main():
         load_dotenv()
 
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--noise-variant", choices=VARIANTS, default="base")
+    cli.add_argument("--noise-online", action="store_true", help="Allow paid API calls for --noise-test")
+    cli.add_argument("--noise-test", type=int, metavar="N", help="Compare three query variants for N questions")
     cli.add_argument("--port", type=int, default=8090)
     cli.add_argument("--prepare", choices=METHODS, help="Prepare all questions and exit without Qdrant")
     cli.add_argument("--dimensions", type=int, help="Embedding dimensions for --prepare")
@@ -519,6 +583,25 @@ def main():
         }
         for model, variants in collections.items()
     }
+    if args.noise_test is not None:
+        rows = dataset(cases, args.noise_variant)
+        if not 1 <= args.noise_test <= len(rows):
+            cli.error("Укажите число вопросов в пределах набора")
+        stats, reranker = StatisticsCache(database, cases), LocalReranker(database)
+        ids = list(rows)[:args.noise_test]
+        for mode in ("clean", "noisy", "corrected"):
+            metrics = []
+            for i in range(0, len(ids), 10):
+                batch = evaluate(cases, rows, ids[i:i+10], mode, searches[COHERE_MODEL][1536], stats, reranker, grade,
+                                 cache_only=not args.noise_online)
+                metrics.extend(row["metrics"] for row in batch.values())
+                if not metrics:
+                    continue
+                print(mode, len(metrics), "Hit@5", sum(m["hit"] for m in metrics)/len(metrics),
+                      "MRR@5", sum(m["reciprocal_rank"] for m in metrics)/len(metrics), flush=True)
+            if len(metrics) < len(ids):
+                print(mode, "Нет в кеше", len(ids) - len(metrics))
+        return
     if args.prepare:
         size = args.dimensions if args.dimensions is not None else MODELS[args.embedding_model].dimensions
         if size not in searches[args.embedding_model]:

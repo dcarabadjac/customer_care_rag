@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1360" viewBox="0 0 1100 1360" font-family="Arial, sans-serif">
+<title>Retriever Eval — гибридный поиск с LLM Router</title>
+<rect width="1100" height="1360" fill="#f5f7fa"/>
+<defs>
+<marker id="a" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
+<path d="M0 0L6 3L0 6" fill="#536981"/>
+</marker>
+</defs>
+<text x="40" y="50" font-size="36" font-weight="700" fill="#122d44" text-anchor="start">Retriever Eval</text>
+<text x="40" y="82" font-size="21" font-weight="400" fill="#375675" text-anchor="start">Гибридный поиск   /   Cohere v4 · 1536   /   Stanza + LLM   /   RRF k = 1   /   BGE Top-20</text>
+<rect x="40" y="110" width="1020" height="104" rx="14" fill="#ffffff" stroke="#23599b" stroke-width="1.6"/>
+<text x="550" y="141" font-size="21" font-weight="700" fill="#23599b" text-anchor="middle">01    Подготовка коллекции Qdrant</text>
+<text x="550" y="169" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">PDF → парсер → текст, таблицы и тарифы → чанки с ID, страницами и источником</text>
+<text x="550" y="194" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Текст: paragraph  ·  section  ·  section_with_parent  ·  sliding_window. Таблицы и тарифы фиксированы.</text>
+<path d="M285 214V238" fill="none" stroke="#536981" stroke-width="2"  marker-end="url(#a)"/>
+<path d="M815 214V238" fill="none" stroke="#536981" stroke-width="2"  marker-end="url(#a)"/>
+<rect x="40" y="240" width="490" height="80" rx="14" fill="#ffffff" stroke="#23599b" stroke-width="1.6"/>
+<text x="285" y="271" font-size="21" font-weight="700" fill="#23599b" text-anchor="middle">Векторы документов</text>
+<text x="285" y="299" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Cohere v4 · search_document → cosine</text>
+<rect x="570" y="240" width="490" height="80" rx="14" fill="#ffffff" stroke="#23599b" stroke-width="1.6"/>
+<text x="815" y="271" font-size="21" font-weight="700" fill="#23599b" text-anchor="middle">Индекс BM25 для Stanza</text>
+<text x="815" y="299" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Леммы чанков → bm25_ro_stanza_lemmas_v1</text>
+<rect x="40" y="360" width="1020" height="80" rx="14" fill="#f6effd" stroke="#704196" stroke-width="1.6"/>
+<text x="550" y="391" font-size="21" font-weight="700" fill="#704196" text-anchor="middle">02    Исходный вопрос на русском или румынском</text>
+<text x="550" y="419" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">LLM Router читает вопрос и заранее выбирает режим BGE. Поиск в обоих случаях одинаковый.</text>
+<path d="M285 440V473" fill="none" stroke="#536981" stroke-width="2"  marker-end="url(#a)"/>
+<path d="M815 440V473" fill="none" stroke="#536981" stroke-width="2"  marker-end="url(#a)"/>
+<rect x="40" y="475" width="490" height="130" rx="14" fill="#ffffff" stroke="#23599b" stroke-width="1.6"/>
+<text x="285" y="506" font-size="21" font-weight="700" fill="#23599b" text-anchor="middle">Семантический поиск</text>
+<text x="285" y="534" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Исходный вопрос без переформулировки</text>
+<text x="285" y="559" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Bedrock · Cohere v4 · search_query · 1536</text>
+<text x="285" y="584" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Qdrant → Top-20 по косинусному сходству</text>
+<rect x="570" y="475" width="490" height="130" rx="14" fill="#ffffff" stroke="#23599b" stroke-width="1.6"/>
+<text x="815" y="506" font-size="21" font-weight="700" fill="#23599b" text-anchor="middle">Лексический поиск</text>
+<text x="815" y="534" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">LLM → румынские термины и синонимы</text>
+<text x="815" y="559" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Stanza RO → токенизация и лемматизация</text>
+<text x="815" y="584" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Qdrant → Top-20 по BM25</text>
+<path d="M285 605V628H430V650" fill="none" stroke="#536981" stroke-width="2"  marker-end="url(#a)"/>
+<path d="M815 605V628H670V650" fill="none" stroke="#536981" stroke-width="2"  marker-end="url(#a)"/>
+<rect x="150" y="652" width="800" height="103" rx="14" fill="#e9f8f4" stroke="#08746a" stroke-width="1.6"/>
+<text x="550" y="683" font-size="21" font-weight="700" fill="#08746a" text-anchor="middle">03    Объединение по ID чанка · RRF</text>
+<text x="550" y="711" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Балл = сумма 1 / (1 + позиция) по спискам, где есть чанк. Позиции с 1.</text>
+<text x="550" y="736" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Сортировка по убыванию балла → применяем решение роутера.</text>
+<path d="M40 400H19V703H148" fill="none" stroke="#536981" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#a)"/>
+<path d="M550 755V785H815V815" fill="none" stroke="#536981" stroke-width="2"  marker-end="url(#a)"/>
+<path d="M550 755V785H285V815" fill="none" stroke="#536981" stroke-width="2"  marker-end="url(#a)"/>
+<rect x="40" y="817" width="490" height="132" rx="14" fill="#f6effd" stroke="#704196" stroke-width="1.6"/>
+<text x="285" y="848" font-size="21" font-weight="700" fill="#704196" text-anchor="middle">tariff   ·   прямой вопрос о тарифе</text>
+<text x="285" y="876" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Например, размер комиссии или лимит</text>
+<text x="285" y="901" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Сохраняем порядок RRF</text>
+<text x="285" y="926" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Берём первые 10 чанков</text>
+<rect x="570" y="817" width="490" height="132" rx="14" fill="#f6effd" stroke="#704196" stroke-width="1.6"/>
+<text x="815" y="848" font-size="21" font-weight="700" fill="#704196" text-anchor="middle">general   ·   остальные вопросы</text>
+<text x="815" y="876" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Top-20 RRF → локальный BGE v2-m3</text>
+<text x="815" y="901" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Исходный вопрос + текст каждого чанка</text>
+<text x="815" y="926" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Сортировка по оценке BGE → Top-10</text>
+<path d="M285 949V975H430V997" fill="none" stroke="#536981" stroke-width="2"  marker-end="url(#a)"/>
+<path d="M815 949V975H670V997" fill="none" stroke="#536981" stroke-width="2"  marker-end="url(#a)"/>
+<rect x="40" y="999" width="1020" height="105" rx="14" fill="#e9f8f4" stroke="#08746a" stroke-width="1.6"/>
+<text x="550" y="1030" font-size="21" font-weight="700" fill="#08746a" text-anchor="middle">04    Оценка Top-10 по эталонам выбранной стратегии</text>
+<text x="550" y="1058" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Сопоставляем ID и подтверждающие фрагменты. Эталоны не участвуют в поиске и LLM-маршрутизации.</text>
+<text x="550" y="1083" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Hit@5   ·   Hit@10   ·   MRR@5   ·   полное покрытие в Top-5   ·   пропущенные фрагменты</text>
+<path d="M550 1104V1133" fill="none" stroke="#536981" stroke-width="2"  marker-end="url(#a)"/>
+<rect x="40" y="1135" width="1020" height="130" rx="14" fill="#ffffff" stroke="#23599b" stroke-width="1.6"/>
+<text x="550" y="1166" font-size="21" font-weight="700" fill="#23599b" text-anchor="middle">05    Общая статистика и кеш · data/questions.sqlite3</text>
+<text x="550" y="1194" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Повторный запрос статистики → память → SQLite → расчёт недостающих результатов</text>
+<text x="550" y="1219" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Отдельно сохраняются решения роутера, выходы LLM и Stanza, векторы вопросов и оценки BGE.</text>
+<text x="550" y="1244" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Сравнение по режиму поиска, эмбеддингу, чанкингу, языку и типу вопроса.</text>
+<text x="550" y="1310" font-size="18" font-weight="700" fill="#375675" text-anchor="middle">Другие режимы    •    Semantic    /    BM25    /    BM25 + Stanza + LLM    /    Hybrid RRF</text>
+<text x="550" y="1339" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Управление BGE    •    выключен    /    всегда включён    /    Oracle по разметке    /    LLM Router</text>
+</svg>

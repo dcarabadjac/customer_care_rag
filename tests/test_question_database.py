@@ -38,7 +38,8 @@ class DatabaseTests(TestCase):
         provider = Mock()
         provider.embed_queries.return_value = [[0.5, 1.0]]
         search._embedding_client = Mock(return_value=provider)
-        search.prefetch_embeddings(["expanded"], ["q"])
+        search.prepare_batch({"q": self.case}, ["q"], "hybrid_stanza_llm")
+        provider.embed_queries.assert_called_once_with(["card?"])
         self.source.unlink()
         self.assertEqual(QuestionDB(self.path).load()["q"], self.case)
         search = self.search()
@@ -49,7 +50,7 @@ class DatabaseTests(TestCase):
              patch("vector_store.qdrant.QdrantVectorStore") as store:
             store.return_value.search.return_value = []
             store.return_value.search_stanza_keywords.return_value = []
-            search.prefetch_embeddings(["expanded"], ["q"])
+            search.prepare_batch({"q": self.case}, ["q"], "hybrid_stanza_llm")
             search("card?", "section", "hybrid_stanza_llm", question_id="q")
             store.return_value.search.assert_called_once_with([0.5, 1.0], limit=20)
             store.return_value.search_stanza_keywords.assert_called_once_with("lemma", prepared=True, limit=20)

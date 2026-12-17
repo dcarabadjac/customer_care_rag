@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Устойчивость к шуму · Retriever Eval</title><link rel="stylesheet" href="/app.css"><script defer src="/noise.js"></script></head>
+<body><header class="topbar"><a class="brand" href="/">← Retriever Eval</a> Cohere v4 · 1536 · Paragraph · Hybrid Stanza + LLM · RRF k=1 · LLM Router · BGE Top-20</header>
+<main class="noise"><header class="intro"><h1>Устойчивость к шуму</h1>
+<p>Один набор эталонов для трёх версий вопроса. Коррекция и маршрутизация выполняются за один вызов LLM.</p></header>
+<section class="panel">
+<div class="actions"><label>Набор <select id="variant"><option value="base">Основной</option><option value="ro_cyrillic">RO Cyrillic · кириллица</option><option value="ro_mixed">RO Mixed Script · два алфавита</option></select></label>
+<label>Язык <select id="lang"><option value="">Все</option><option value="ro">RO</option><option value="ru">RU</option></select></label>
+<label>Шум <select id="type"><option value="">Все виды</option></select></label>
+<label>Тема <select id="topic"><option value="">Все</option><option value="tariff">Тарифы</option><option value="other">Остальные</option></select></label>
+<label><input type="checkbox" id="online"> Разрешить платные API</label>
+<button id="run" disabled>Сравнить</button><button id="stop" disabled>Остановить</button></div>
+<p class="muted">По умолчанию используется только кеш. При включении платных API приложение передаёт вопросы в OpenAI и Amazon Bedrock, возможны расходы. Сохранённые результаты используются повторно. Остановка после текущего пакета.</p>
+<p id="status" role="status"></p>
+<table><thead><tr><th>Вопросы</th><th>Проверено</th><th>Hit@5</th><th>MRR@5</th><th>Hit@5 к исходным</th></tr></thead><tbody id="summary"></tbody></table>
+</section>
+<h2>Пары вопросов</h2><p class="muted">Под вопросом показаны маршрут и позиция первого совпадения в Top-10.</p>
+<div class="panel"><table><thead><tr><th>ID и шум</th><th>Исходный</th><th>С шумом</th><th>После коррекции</th></tr></thead><tbody id="pairs"></tbody></table></div></main></body></html>
