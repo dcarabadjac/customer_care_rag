@@ -6,6 +6,7 @@
   <title>Retriever Eval · Customer Care RAG</title>
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
+  <script src="/noise.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -25,8 +26,154 @@
       <button id="question-view" type="button" aria-pressed="true">Вопросы</button>
       <button id="statistics-view" type="button" aria-pressed="false">Общая статистика</button>
       <button id="rrf-view" type="button" aria-pressed="false">RRF Inspection</button>
-      <a class="noise-link" href="/noise">Устойчивость к шуму</a>
+      <button id="noise-view" type="button" aria-pressed="false" aria-controls="noise-panel">Устойчивость к шуму</button>
+      <button id="ragas-view" type="button" aria-pressed="false">Retriever · RAGAS</button>
+      <button id="gen-view" type="button" aria-pressed="false" aria-controls="gen-panel">Generation · RAGAS</button>
+      <button id="architecture-view" type="button" aria-pressed="false">Схема ретривера</button>
     </nav>
+    <section id="ragas-panel" hidden>
+      <div class="panel">
+        <h2>Оценка ретривера · RAGAS</h2>
+        <p class="muted">Cohere 1536 · Paragraph · Hybrid · Router + BGE. Для новой настройки поиск будет выполнен при запуске. Эталонные ответы требуют проверки.</p>
+        <div class="gen-grid">
+          <label>Набор<select id="ragas-dataset"><option value="base">Основной · 400</option><option value="multi">Усложнённый · 50</option></select></label>
+          <label>Обработка BM25<select id="ragas-preprocessing"><option value="current">Текущая · LLM + Stanza</option><option value="experimental">Экспериментальная · исходный текст + LLM + Stanza</option></select></label>
+          <p class="muted">Оценка выполняется для Top-5 и Top-10.</p>
+        </div>
+        <fieldset id="ragas-metrics"><legend>Метрики</legend>
+          <label><input type="checkbox" value="context_precision" checked> Context Precision</label>
+          <label><input type="checkbox" value="context_recall" checked> Context Recall</label>
+        </fieldset>
+        <label><input type="checkbox" id="ragas-online"> Разрешить платные вызовы OpenAI</label>
+        <p class="muted">Судья получит вопрос, эталонный ответ и найденные чанки отдельно для Top-5 и Top-10. Для нового поиска могут использоваться OpenAI и Amazon Bedrock. Результаты сохраняются в SQLite.</p>
+        <div class="actions"><button id="ragas-run" type="button">Только кеш</button><button id="ragas-stop" type="button" disabled>Остановить</button></div>
+        <p id="ragas-status" role="status"></p>
+        <div id="ragas-results" class="table-wrap"></div>
+        <section class="ragas-context">
+          <h3>Сохранённая выдача</h3>
+          <label>Показать чанки<select id="ragas-k"><option value="5">Top-5</option><option value="10" selected>Top-10</option></select></label>
+          <label>Вопрос<select id="ragas-context-question" aria-label="Вопрос для просмотра чанков"></select></label>
+          <p class="muted">Показаны первые Top-K чанков, которые передаются судье. Данные читаются из сохранённой выдачи.</p>
+          <p id="ragas-context-status" role="status"></p>
+          <div id="ragas-context-items"></div>
+        </section>
+      </div>
+    </section>
+    <section id="gen-panel" aria-labelledby="gen-view" hidden>
+      <div class="panel">
+        <div class="panel-title"><h2>Оценка генерации</h2><span class="counter" id="gen-count"></span></div>
+        <fieldset id="gen-controls">
+          <div class="gen-grid">
+            <label>Контекст<select id="gen-source"><option value="gold">Эталонные чанки</option><option value="retrieved">Ретривер · Top-5</option></select></label>
+            <label>Язык<select id="gen-lang"><option value="">Все</option><option value="ru">RU</option><option value="ro">RO</option></select></label>
+            <label>Тема<select id="gen-topic"><option value="">Все</option><option value="tariff">Тарифы</option><option value="other">Нетарифные</option></select></label>
+            <label>Размер прогона<select id="gen-size"><option value="1">1 вопрос</option><option>5</option><option>10</option><option>50</option><option value="all">Все по фильтру</option></select></label>
+          </div>
+          <label>Начать с вопроса<select id="gen-question"></select></label>
+          <p id="gen-note" class="muted"></p>
+          <label><input type="checkbox" id="gen-online"> Разрешить платные API для этого прогона</label>
+          <p class="muted">OpenAI получит вопросы, контекст и ответы для генерации и оценки. В режиме ретривера вопросы также могут передаваться в Amazon Bedrock. Каждый пример требует нескольких вызовов. Готовые результаты берутся из SQLite.</p>
+        </fieldset>
+        <div class="actions"><button type="button" class="primary" id="gen-run">Только кеш</button>
+          <button type="button" id="gen-stop" disabled>Остановить</button></div>
+        <p role="status" id="gen-status"></p>
+      </div>
+      <div class="gen-scores">
+        <div class="panel"><h2>Faithfulness</h2><strong id="gen-faithfulness">—</strong><p class="muted">Доля утверждений ответа, подтверждённых переданным контекстом.</p></div>
+        <div class="panel"><h2>Answer Relevancy</h2><strong id="gen-relevancy">—</strong><p class="muted">Насколько ответ соответствует вопросу. Эта метрика не проверяет фактическую точность.</p></div>
+      </div>
+      <div id="gen-results"></div>
+    </section>
+    <section class="noise" id="noise-panel" aria-labelledby="noise-view" hidden>
+      <p class="muted">Cohere v4 · 1536 · Paragraph · Hybrid Stanza + LLM · RRF k=1 · LLM Router · BGE Top-20</p>
+      <section class="panel">
+
+<div class="actions"><label>Набор <select id="noise-variant"><option value="base">Основной</option><option value="ro_cyrillic">RO Cyrillic · кириллица</option><option value="ro_mixed">RO Mixed Script · два алфавита</option></select></label>
+<label>Язык <select id="noise-lang"><option value="">Все</option><option value="ro">RO</option><option value="ru">RU</option></select></label>
+<label>Шум <select id="noise-type"><option value="">Все виды</option></select></label>
+<label>Тема <select id="noise-topic"><option value="">Все</option><option value="tariff">Тарифы</option><option value="other">Остальные</option></select></label>
+</div>
+<fieldset id="noise-modes"><legend>Режимы сравнения</legend>
+<div class="strategies">
+<label><input type="checkbox" value="clean" checked> Исходные</label>
+<label><input type="checkbox" value="noisy" checked> С шумом</label>
+<label><input type="checkbox" value="corrected" checked> После коррекции</label>
+<label><input type="checkbox" value="split"> Шум + декомпозиция</label>
+<label><input type="checkbox" value="corrected_split"> Коррекция + декомпозиция</label>
+</div>
+<p class="muted">Оба новых режима получают зашумлённый запрос. Для каждого подвопроса отдельно выполняются расширение BM25 и векторный поиск. BGE применяется только для general. Чем больше подвопросов, тем больше возможных расходов.</p>
+</fieldset>
+<div class="actions"><label><input type="checkbox" id="noise-online"> Разрешить платные API</label>
+<button id="noise-run" disabled>Сравнить</button><button id="noise-stop" disabled>Остановить</button></div>
+<p class="muted">По умолчанию используется только кеш. При включении платных API приложение передаёт вопросы в OpenAI и Amazon Bedrock, возможны расходы. Сохранённые результаты используются повторно. Остановка после текущего пакета.</p>
+<p id="noise-status" role="status"></p>
+<table><thead><tr><th>Вопросы</th><th>Проверено</th><th>Hit@1</th><th>Hit@3</th><th>Hit@5</th><th>Hit@10</th><th>MRR@5</th><th>MRR@10</th><th>Hit@5 к исходным</th><th>Hit@10 к исходным</th></tr></thead><tbody id="noise-summary"></tbody></table>
+<p class="muted">В общем Top-5 и Top-10 подвопросы получают по одному уникальному чанку за круг. Complete@5 per subquery показывает долю вопросов, для которых все эталоны нашлись в объединении первых пяти результатов каждого подвопроса. При трёх подвопросах это до 15 чанков.</p>
+<p id="noise-coverage-note" class="muted" hidden>Для части старых результатов неизвестно полное покрытие Top-10. В столбце указано, сколько оценок доступно. Для расчёта недостающих нужен повторный поиск.</p>
+</section>
+<section class="panel compare-plot">
+  <label><input id="noise-show-chart" type="checkbox" checked> Показывать график Hit@K</label>
+  <div id="noise-chart"></div>
+</section>
+<h2>Пары вопросов</h2><p class="muted">Под вопросом показаны маршрут, ранг первого совпадения и полнота Top-5. Для составных запросов видны решения по каждому подвопросу.</p>
+<div class="panel"><table class="noise-pairs"><thead><tr id="noise-pair-head"></tr></thead><tbody id="noise-pairs"></tbody></table></div>
+    </section>
+    <section id="architecture" class="architecture" aria-labelledby="map-title" hidden>
+      <svg width="0" height="0" aria-hidden="true" class="map-symbols">
+        <defs>
+          <symbol id="map-chat" viewBox="0 0 24 24"><path d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4v-4H2V6a2 2 0 0 1 2-2Z M7 9h10M7 13h6"/></symbol>
+          <symbol id="map-route" viewBox="0 0 24 24"><path d="M12 21v-5Q12 9 4 6m16 0q-8 3-8 10M4 12V5h7m2 0h7v7"/></symbol>
+          <symbol id="map-vector" viewBox="0 0 24 24"><path d="M3 10v4m4-9v14m5-17v20m5-15v10m4-8v6"/></symbol>
+          <symbol id="map-words" viewBox="0 0 24 24"><path d="M3 5h18M3 10h11M3 15h6M3 20h5m11-2 3 3"/><circle cx="16" cy="15" r="4"/></symbol>
+          <symbol id="map-merge" viewBox="0 0 24 24"><path d="M4 3v4c0 5 8 4 8 9v5m8-18v4c0 5-8 4-8 9m-5 0 5 5 5-5"/></symbol>
+          <symbol id="map-rank" viewBox="0 0 24 24"><path d="M3 6h10M3 12h7M3 18h4M18 20V4m-4 4 4-4 4 4"/></symbol>
+          <symbol id="map-list" viewBox="0 0 24 24"><path d="m2 5 2 2 4-4M11 5h11M3 12h3m5 0h11M3 19h3m5 0h11"/></symbol>
+        </defs>
+      </svg>
+      <div class="map-board">
+        <header class="map-head"><div><small>RETRIEVER EVAL &nbsp; / &nbsp; HYBRID</small><h2 id="map-title">От вопроса к выдаче</h2></div><span class="map-tag">Paragraph · k = 1</span></header>
+        <div class="map-flow">
+          <div class="map-node map-input"><svg><use href="#map-chat"/></svg><div><small>Вопрос пользователя</small><strong id="map-input"></strong></div></div>
+          <div class="map-arrow"></div>
+          <div class="map-node map-router"><svg><use href="#map-route"/></svg><div><strong id="map-router-label">LLM Router</strong><span>GPT-4.1-mini · OpenAI</span><p id="map-query"></p></div></div>
+          <div class="map-connector"></div>
+          <div class="map-pair">
+            <div class="map-node map-semantic"><svg><use href="#map-vector"/></svg><div><small>Семантический поиск</small><strong>Cohere Embed v4</strong><span>Bedrock · 1536 измерений</span><p>Вектор вопроса без расширения</p><b>Qdrant · Cosine → Top-20</b></div></div>
+            <div class="map-node map-lexical"><svg><use href="#map-words"/></svg><div><small>Лексический поиск</small><strong>LLM → Stanza RO</strong><span>Термины и синонимы на румынском</span><p>Лемматизация запроса</p><b>Qdrant · BM25 → Top-20</b></div></div>
+          </div>
+          <div class="map-connector merge"></div>
+          <div class="map-node map-fusion"><svg><use href="#map-merge"/></svg><div><strong>RRF · объединение по ID</strong><span>Сумма 1 / (1 + позиция) по двум спискам</span></div></div>
+          <div class="map-arrow"></div>
+          <div class="map-decision">Решение роутера</div>
+          <div class="map-connector"></div>
+          <div class="map-pair">
+            <div class="map-node map-choice" id="map-tariff"><svg><use href="#map-list"/></svg><div><small>tariff · прямой запрос тарифа</small><strong>Без BGE</strong><span>Сохраняем порядок RRF</span><b>RRF → Top-10</b></div></div>
+            <div class="map-node map-choice" id="map-general"><svg><use href="#map-rank"/></svg><div><small>general · другие вопросы</small><strong>BGE reranker v2-m3</strong><span>Локальная оценка пар «вопрос + чанк»</span><b>Top-20 → BGE → Top-10</b></div></div>
+          </div>
+          <div class="map-connector merge"></div>
+          <div class="map-node map-result"><svg><use href="#map-list"/></svg><div><strong>Top-10 · проверка по эталонам</strong><span>Hit@5 &nbsp; · &nbsp; MRR@5 &nbsp; · &nbsp; Complete@5 &nbsp; · &nbsp; Hit@10</span></div></div>
+        </div>
+      </div>
+      <aside class="map-aside">
+        <section class="panel">
+          <small>Интерактивный пример</small>
+          <h3>Когда нужен BGE?</h3>
+          <div class="map-switch"><button type="button" data-route="tariff" aria-pressed="true">Тариф</button><button type="button" data-route="general" aria-pressed="false">Процедура</button></div>
+          <label class="map-check"><input type="checkbox" id="map-normalize"> Исправить шум в вопросе</label>
+          <p id="map-explanation" aria-live="polite"></p>
+          <p class="muted">Примеры заданы заранее. Переключатели не вызывают API и не меняют настройки прогона.</p>
+        </section>
+        <section class="panel map-notes">
+          <h3>Как читать схему</h3>
+          <p>Показана выбранная базовая конфигурация. Роутер принимает решение до поиска. Оно влияет только на порядок выдачи после RRF.</p>
+          <p>В режиме коррекции Normalizer и Router работают за один вызов. Расширение запроса для BM25 выполняется отдельно.</p>
+          <details><summary>Откуда берутся чанки?</summary><p>PDF → парсер → текст, таблицы и тарифы → чанки. Обе ветки ищут в одной коллекции Qdrant. В ней хранятся векторы документов и индекс румынских лемм.</p></details>
+          <details><summary>Что хранится в SQLite?</summary><p>Вопросы и эталоны, исправления, решения роутера, расширенные запросы, леммы, эмбеддинги, оценки BGE и статистика.</p></details>
+          <details><summary>Что означает полное покрытие?</summary><p>Hit@5 требует хотя бы одного совпадения. Для Complete@5 первые пять чанков вместе должны содержать все необходимые фрагменты ответа.</p></details>
+        </section>
+      </aside>
+    </section>
+
     <div class="workbench" id="workbench">
       <aside class="panel sidebar" id="sidebar">
         <div class="panel-title"><h2>Вопросы</h2><span class="counter" id="filtered-size"></span></div>
@@ -65,7 +212,23 @@
               </label>
             </div>
             <p class="muted">Фильтры сразу обновляют загруженные результаты. При запуске поиск выполняется только для выбранной группы. «Не тарифы» включает тексты и таблицы.</p>
-            <fieldset><legend>Методы поиска</legend><div id="compare-methods" class="strategies"></div></fieldset>
+            <fieldset>
+              <legend>Методы поиска</legend>
+              <div id="compare-methods" class="strategies"></div>
+              <details id="extra-methods"><summary>Дополнительные варианты сравнения</summary>
+                <div id="compare-extra" class="strategies"></div>
+              </details>
+              <div id="compare-bge" class="actions" hidden>
+                <label>Кандидатов для BGE
+                  <select id="compare-depth">
+                    <option>10</option><option selected>20</option><option>30</option><option>50</option>
+                  </select>
+                </label>
+                <button id="compare-unload" type="button">Выгрузить BGE из памяти</button>
+              </div>
+              <p id="compare-bge-status" role="status" class="muted"></p>
+              <p id="compare-router-note" class="muted" hidden>LLM Router применяет BGE только для общих вопросов. Классификация новых вопросов в OpenAI платная.</p>
+            </fieldset>
             <fieldset><legend>Модели эмбеддингов и размерность</legend><div id="compare-models" class="strategies"></div></fieldset>
             <p class="muted">BM25 не использует векторы. Для каждого режима BM25 проверяется одна коллекция на стратегию, выбранная по первой отмеченной модели.</p>
             <label><input id="force-statistics" type="checkbox"> Пересчитать статистику, игнорируя сохранённые результаты</label>
@@ -79,11 +242,7 @@
                 <select id="rerank-mode">
                   <option value="off">Без BGE</option>
                   <option value="on">С BGE</option>
-                  <option value="llm">LLM Router</option>
-                  <option value="both" hidden>Сравнить без BGE и с BGE</option>
-                  <option value="oracle" hidden>Oracle Router</option>
-                  <option value="compare-llm" hidden>Сравнить без BGE, с BGE, Oracle и LLM Router</option>
-                  <option value="all" hidden>Сравнить без BGE, с BGE и Oracle</option>
+                  <option value="llm">BGE по решению LLM Router</option>
                 </select>
               </label>
               <label>Кандидатов
@@ -98,8 +257,7 @@
           <div class="run-bar">
             <label class="method">Метод поиска
               <select id="method">
-                <option value="hybrid">Гибридный · RRF</option>
-                <option value="hybrid_stanza_llm">Гибридный · Stanza + LLM</option>
+                <option value="hybrid_stanza_llm">Гибридный</option>
                 <option value="semantic">Векторный</option>
                 <option value="bm25">BM25</option>
                 <option value="bm25_stanza_llm">BM25 · Stanza + LLM</option>
@@ -150,12 +308,16 @@
           <fieldset>
             <legend>Графики Hit@5 и MRR@5</legend>
             <div class="strategies">
-              <label><input type="checkbox" id="show-chart" checked> По моделям эмбеддингов</label>
-              <label><input type="checkbox" id="show-method-chart" checked> По режимам поиска</label>
+              <label><input type="checkbox" id="show-chart"> Столбцы по моделям эмбеддингов</label>
+              <label><input type="checkbox" id="show-method-chart" checked> По оси X — чанкинг, цвет линии — режим поиска</label>
             </div>
           </fieldset>
           <p id="statistics-note" class="muted">Выберите методы, модели и стратегии, затем запустите прогон.</p>
           <div id="router-report" hidden></div>
+          <div id="line-options" class="strategies" hidden>
+            <label>Метрика <select id="line-metric"><option value="hit">Hit@5</option><option value="rr">MRR@5</option></select></label>
+            <label>Модель <select id="line-model"></select></label>
+          </div>
           <div id="comparison-charts"></div>
           <div id="statistics-table" class="table-wrap"></div>
           <dl class="metric-definitions">
@@ -183,7 +345,7 @@
               </select>
             </label>
           </div>
-          <p id="rrf-hint" class="muted">Разделяйте значения запятой. По умолчанию в поиске используется k = 60.</p>
+          <p id="rrf-hint" class="muted">Разделяйте значения запятой. По умолчанию в поиске используется k = 1.</p>
           <p id="rrf-info" class="muted" aria-live="polite"></p>
           <div id="rrf-chart"></div>
           <div id="rrf-table" class="table-wrap"></div>

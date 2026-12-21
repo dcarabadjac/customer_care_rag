@@ -16,12 +16,11 @@ from types import SimpleNamespace
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
-from embedding.providers import COHERE_MODEL, DEFAULT_MODEL, MODELS, TITAN_MODEL, create_embeddings
-from retrieval.hybrid import DEFAULT_RRF_K
+from embedding.providers import COHERE_MODEL, MODELS, TITAN_MODEL, create_embeddings
 from retrieval.reranker import LocalReranker, RerankError
 from .database import DEFAULT_DB, QuestionDB
 from .statistics import StatisticsCache
-from .noise import VARIANTS, dataset, evaluate
+from .noise import BASE_MODES, NOISE_MODES, VARIANTS, dataset, evaluate
 from .router import RouterError, route_batch
 from .query_expansion import QueryExpansionError, expand_question
 
@@ -34,10 +33,11 @@ ASSETS = {
     "/app.js": ("app.js", "text/javascript"),
     "/app.css": ("app.css", "text/css"),
 }
-HYBRID_METHODS = ("hybrid", "hybrid_stanza_llm")
+HYBRID_METHODS = ("hybrid_stanza_llm",)
 LEXICAL_METHODS = ("bm25", "bm25_stanza_llm")
 STANZA_METHODS = ("bm25_stanza_llm", "hybrid_stanza_llm")
 METHODS = (*HYBRID_METHODS, "semantic", *LEXICAL_METHODS)
+DEFAULT_RRF_K = 1
 DEFAULT_RRF_VALUES = (0, 1, 5, 10, 20, 40, 60, 100, 200)
 COLLECTION_STEMS = {
     "paragraph": "chunks",
@@ -80,6 +80,7 @@ def grade(case, strategy, hits):
     }
     required = set(range(1, len(case["evidence"]) + 1))
     found = set()
+    found_at_10 = set()
     first_rank = None
     for rank, hit in enumerate(hits, 1):
         chunk = hit["chunk"]
@@ -88,6 +89,8 @@ def grade(case, strategy, hits):
             covered = sorted(required)
         if covered:
             first_rank = first_rank or rank
+            if rank <= LIMIT:
+                found_at_10.update(covered)
             if rank <= PRIMARY_LIMIT:
                 found.update(covered)
         hit["evidence_ids"] = covered
@@ -97,7 +100,9 @@ def grade(case, strategy, hits):
         "hit_at_10": first_rank is not None and first_rank <= LIMIT,
         "first_rank": first_rank,
         "reciprocal_rank": 1 / first_rank if hit_at_5 else 0,
+        "reciprocal_rank_at_10": 1 / first_rank if first_rank and first_rank <= LIMIT else 0,
         "complete": found == required,
+        "complete_at_10": found_at_10 == required,
         "missing_evidence_ids": sorted(required - found),
     }
 
@@ -209,7 +214,7 @@ class Search:
             return self._client
 
     def __call__(self, question, strategy, method, *, rrf_values=None, rrf_k=DEFAULT_RRF_K,
-                 expansion_result=None, question_id=None, limit=LIMIT):
+                 expansion_result=None, question_id=None, limit=LIMIT, bm25_preprocessing="current"):
         if method not in METHODS:
             raise ValueError("Unknown search method")
         from qdrant_client import QdrantClient
@@ -229,7 +234,14 @@ class Search:
                 model = SimpleNamespace(embed_query=partial(self.embed_query, question_id=question_id))
             keyword_search = store.search_keywords
             if method in STANZA_METHODS:
-                expanded, normalized = self.prepare(question_id, question, method)
+                if bm25_preprocessing == "experimental":
+                    from .test_bm25_expansion import prepare_test
+                    result = prepare_test(question, database=self.database, question_id=question_id, online=True)
+                    expanded, normalized = result["combined"], result["stanza"]
+                elif bm25_preprocessing == "current":
+                    expanded, normalized = self.prepare(question_id, question, method)
+                else:
+                    raise ValueError("Неизвестная обработка BM25")
                 if expansion_result is not None:
                     expansion_result["expanded_question"] = expanded
                     expansion_result["normalized_question"] = normalized
@@ -258,13 +270,23 @@ class Search:
             client.close()
 
 
-def create_handler(cases, collections, searches, default_model, database=None):
+def create_handler(cases, collections, searches, default_model, database=None, *, has_employee=False):
+    multi_cases = multi_search = multi_reranker = None
+    if has_employee:
+        multi_db = QuestionDB(Path("data/multi_evidence_pilot.sqlite3"))
+        multi_cases = multi_db.load(Path("eval/multi_evidence/pilot.jsonl"))
+        multi_search = Search(searches[COHERE_MODEL][1536].qdrant_url,
+                              {s: collections[COHERE_MODEL][1536][s] for s in collections[COHERE_MODEL][1536]},
+                              COHERE_MODEL, aws_region=searches[COHERE_MODEL][1536].aws_region,
+                              dimensions=1536, database=multi_db)
+        multi_reranker = LocalReranker(multi_db)
     statistics = StatisticsCache(database, cases) if database else None
     reranker = LocalReranker(database) if database else None
     model_collections = {model: variants[MODELS[model].dimensions] for model, variants in collections.items()}
     noise_rows = {v: dataset(cases, v) for v in VARIANTS}
     catalog = [
         {**{name: case[name] for name in ("id", "question", "language", "kind")},
+         "noise_type": case.get("noise_type"), "evidence_count": len(case["evidence"]),
          "scope": "compound" if case.get("components") else "original"}
         for case in cases.values()
     ]
@@ -293,9 +315,29 @@ def create_handler(cases, collections, searches, default_model, database=None):
                     self.respond({"error": "Неизвестный набор"}, 400)
                     return
                 self.respond(list(noise_rows[variant].values()))
+            elif url.path == "/api/ragas-context":
+                from .ragas_quality import saved_contexts
+                params = parse_qs(url.query)
+                try:
+                    self.respond(saved_contexts(params.get("id", [""])[0],
+                        params.get("dataset", ["base"])[0],
+                        multi_cases if has_employee else None,
+                        multi_search if has_employee else None,
+                        preprocessing=params.get("preprocessing", ["current"])[0],
+                        base_search=searches[COHERE_MODEL][1536], base_cases=cases))
+                except ValueError as exc:
+                    self.respond({"error": str(exc)}, 400)
+                except (sqlite3.Error, OSError):
+                    self.respond({"error": "Не удалось прочитать сохранённую выдачу."}, 503)
+            elif url.path == "/api/ragas-retriever":
+                from .ragas_quality import list_questions
+                try:
+                    self.respond(list_questions(parse_qs(url.query).get("dataset", ["base"])[0], multi_cases if has_employee else None))
+                except (sqlite3.Error, OSError):
+                    self.respond({"error": "Снимок выдачи не найден."}, 503)
             elif url.path == "/api/cases":
                 self.respond({
-                    "cases": catalog,
+                    "cases": catalog, "has_employee": has_employee,
                     "rrf_values": DEFAULT_RRF_VALUES,
                     "default_rrf_k": DEFAULT_RRF_K,
                     "collections": model_collections[default_model],
@@ -337,7 +379,7 @@ def create_handler(cases, collections, searches, default_model, database=None):
                 self.respond({"error": "Маршрут не найден."}, 404)
 
         def do_POST(self):
-            if self.path not in ("/api/search", "/api/rrf", "/api/prepare-batch", "/api/reload-aws", "/api/statistics", "/api/unload-reranker", "/api/route", "/api/noise"):
+            if self.path not in ("/api/ragas-retriever", "/api/generation", "/api/search", "/api/rrf", "/api/prepare-batch", "/api/reload-aws", "/api/statistics", "/api/unload-reranker", "/api/route", "/api/noise"):
                 self.respond({"error": "Маршрут не найден."}, 404)
                 return
             if self.headers.get_content_type() != "application/json":
@@ -348,17 +390,39 @@ def create_handler(cases, collections, searches, default_model, database=None):
                 if not 0 < length <= 4096:
                     raise ValueError
                 request = json.loads(self.rfile.read(length))
+                if self.path == "/api/ragas-retriever":
+                    from .ragas_quality import evaluate
+                    self.respond(evaluate(request["id"], request["k"], request["metrics"],
+                                          online=request.get("online") is True,
+                                          dataset=request.get("dataset", "base"),
+                                          cases=multi_cases if has_employee else None,
+                                          search=multi_search if has_employee else None,
+                                          reranker=multi_reranker if has_employee else None,
+                                          preprocessing=request.get("preprocessing", "current"),
+                                          base_search=searches[COHERE_MODEL][1536],
+                                          base_reranker=reranker, base_cases=cases))
+                    return
+                if self.path == "/api/generation":
+                    from .generation_eval import evaluate_generation
+                    key = request["id"]
+                    source = request["source"]
+                    if not database or key not in cases or source not in ("gold", "retrieved"):
+                        raise ValueError
+                    result = evaluate_generation(cases[key], source, searches[COHERE_MODEL][1536],
+                                                 reranker, online=request.get("online") is True)
+                    self.respond(result)
+                    return
                 if self.path in ("/api/route", "/api/noise"):
                     ids = request["ids"]
                     if (not database or not isinstance(ids, list) or not 1 <= len(ids) <= 20
-                            or any(not isinstance(key, str) or key not in cases for key in ids)):
+                            or any(not isinstance(key, str) for key in ids)):
                         raise ValueError
                     if self.path == "/api/noise":
                         rows = noise_rows[request.get("variant", "base")]
                         if any(key not in rows for key in ids):
                             raise ValueError
                         mode = request["mode"]
-                        if mode not in ("clean", "noisy", "corrected"):
+                        if mode not in NOISE_MODES:
                             raise ValueError
                         try:
                             self.respond(evaluate(cases, rows, ids, mode, searches[COHERE_MODEL][1536],
@@ -369,6 +433,8 @@ def create_handler(cases, collections, searches, default_model, database=None):
                         except Exception as exc:
                             self.respond({"error": f"Ошибка эксперимента ({type(exc).__name__}). Проверьте Qdrant, Stanza, Bedrock и OpenAI."}, 502)
                         return
+                    if any(key not in cases for key in ids):
+                        raise ValueError
                     try:
                         self.respond(route_batch(database, {key: cases[key]["question"] for key in ids}))
                     except RouterError as exc:
@@ -382,6 +448,9 @@ def create_handler(cases, collections, searches, default_model, database=None):
                 if self.path == "/api/reload-aws":
                     try:
                         reload_aws(searches)
+                        if multi_search is not None:
+                            with _client_lock:
+                                multi_search._client = None
                     except (ValueError, OSError):
                         self.respond({"error": "Проверьте AWS_BEARER_TOKEN_BEDROCK в .env."}, 400)
                         return
@@ -534,6 +603,7 @@ def main():
 
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--noise-variant", choices=VARIANTS, default="base")
+    cli.add_argument("--noise-modes", nargs="+", choices=NOISE_MODES, default=BASE_MODES)
     cli.add_argument("--noise-online", action="store_true", help="Allow paid API calls for --noise-test")
     cli.add_argument("--noise-test", type=int, metavar="N", help="Compare three query variants for N questions")
     cli.add_argument("--port", type=int, default=8090)
@@ -542,7 +612,7 @@ def main():
     cli.add_argument("--database", type=Path, default=DEFAULT_DB)
     cli.add_argument("--cases", type=Path, help="Replace the database dataset from JSONL")
     cli.add_argument("--qdrant-url", default=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"))
-    cli.add_argument("--embedding-model", choices=MODELS, default=DEFAULT_MODEL)
+    cli.add_argument("--embedding-model", choices=MODELS, default=COHERE_MODEL)
     cli.add_argument("--aws-region", help="AWS region for Amazon Bedrock")
     for strategy in STRATEGIES:
         option = strategy.replace("_", "-")
@@ -576,29 +646,37 @@ def main():
             collections[model][size] = {
                 strategy: f"{name}_d{size}" for strategy, name in default_collections.items()
             }
-    searches = {
-        model: {
-            size: Search(args.qdrant_url, names, model, args.aws_region, dimensions=size, database=database)
-            for size, names in variants.items()
+    def make_searches(db):
+        return {
+            model: {
+                size: Search(args.qdrant_url, names, model, args.aws_region, dimensions=size, database=db)
+                for size, names in variants.items()
+            }
+            for model, variants in collections.items()
         }
-        for model, variants in collections.items()
-    }
+
+    searches = make_searches(database)
     if args.noise_test is not None:
         rows = dataset(cases, args.noise_variant)
         if not 1 <= args.noise_test <= len(rows):
             cli.error("Укажите число вопросов в пределах набора")
         stats, reranker = StatisticsCache(database, cases), LocalReranker(database)
         ids = list(rows)[:args.noise_test]
-        for mode in ("clean", "noisy", "corrected"):
+        for mode in args.noise_modes:
             metrics = []
             for i in range(0, len(ids), 10):
                 batch = evaluate(cases, rows, ids[i:i+10], mode, searches[COHERE_MODEL][1536], stats, reranker, grade,
                                  cache_only=not args.noise_online)
-                metrics.extend(row["metrics"] for row in batch.values())
+                for key, row in batch.items():
+                    if "error" in row:
+                        print(mode, key, row["error"], flush=True)
+                    else:
+                        metrics.append(row["metrics"])
                 if not metrics:
                     continue
                 print(mode, len(metrics), "Hit@5", sum(m["hit"] for m in metrics)/len(metrics),
-                      "MRR@5", sum(m["reciprocal_rank"] for m in metrics)/len(metrics), flush=True)
+                      "MRR@5", sum(m["reciprocal_rank"] for m in metrics)/len(metrics),
+                      "Complete@5", sum(m["complete"] for m in metrics)/len(metrics), flush=True)
             if len(metrics) < len(ids):
                 print(mode, "Нет в кеше", len(ids) - len(metrics))
         return
@@ -615,7 +693,40 @@ def main():
         return
     if args.dimensions is not None:
         cli.error("--dimensions используется только с --prepare")
-    handler = create_handler(cases, collections, searches, args.embedding_model, database)
+    employee_source = Path("eval/employee_noisy.jsonl")
+    has_employee = employee_source.is_file() and args.database == DEFAULT_DB and args.cases is None
+    handler = create_handler(cases, collections, searches, args.embedding_model, database, has_employee=has_employee)
+    if has_employee:
+        employee_db = QuestionDB(Path("data/employee_questions.sqlite3"))
+        employee_cases = employee_db.load(employee_source)
+        employee = create_handler(employee_cases, collections, make_searches(employee_db),
+                                  args.embedding_model, employee_db)
+
+        multi_db = QuestionDB(Path("data/multi_evidence_pilot.sqlite3"))
+        multi_cases = multi_db.load()
+        multi = create_handler(multi_cases, collections, make_searches(multi_db),
+                               args.embedding_model, multi_db)
+
+        class DatasetHandler(handler):
+            def dispatch_dataset(self, method):
+                path = urlsplit(self.path).path
+                if path == "/multi" or path.startswith("/multi/"):
+                    self.path = self.path[len("/multi"):] or "/"
+                    return getattr(multi, method)(self)
+                if path == "/employee" or path.startswith("/employee/"):
+                    self.path = self.path[len("/employee"):]
+                    if not self.path.startswith("/"):
+                        self.path = "/" + self.path
+                    return getattr(employee, method)(self)
+                return getattr(super(), method)()
+
+            def do_GET(self):
+                return self.dispatch_dataset("do_GET")
+
+            def do_POST(self):
+                return self.dispatch_dataset("do_POST")
+
+        handler = DatasetHandler
     try:
         server = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
     except OSError as exc:
@@ -629,4 +740,11 @@ def main():
 
 
 if __name__ == "__main__":
+    import sys
+    if (os.getenv("RETRIEVER_EVAL_CHILD") != "1"
+            and not any(arg == "--prepare" or arg.startswith("--prepare=")
+                        or arg == "--noise-test" or arg.startswith("--noise-test=")
+                        for arg in sys.argv[1:])):
+        from .reloader import supervise
+        raise SystemExit(supervise())
     main()

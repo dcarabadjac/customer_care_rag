@@ -1,0 +1,147 @@
+001 Nu. Pentru mai multe conturi de card, notificările SMS se transmit la un singur număr de telefon.
+002 Da. La reemiterea cardului, bifați opțiunea pentru SMS-notificări în cerere.
+003 Prezentați un act de identitate valabil.
+004 Se taxează suplimentar fiecare SMS-notificare expediat peste numărul de mesaje incluse în pachet.
+005 Нет. Банк может отправлять технические SMS по своему усмотрению без предварительной подписки клиента.
+006 Nu. Expirarea mesajului nelivrat nu anulează taxa de expediere.
+007 Verificați sigla MasterCard SecureCode pentru Mastercard sau Verified by Visa pentru Visa.
+008 Banca folosește numărul indicat la SMS-notificări sau comunicat în chestionarul pentru client.
+009 Sunt disponibile SMS OTP, Mobile OTP și ATM OTP.
+010 Da. Banca poate refuza utilizarea serviciului dacă datele sunt false, inexacte, neactualizate sau incomplete.
+011 Запросите у оператора приостановку действия номера и обратитесь в круглосуточную поддержку карт банка для блокировки отправки SMS OTP на этот номер.
+012 Verificați siglele Verified by Visa sau MasterCard SecureCode, certificatele de securitate ale paginilor și mesajele de informare despre serviciu.
+013 Protecția se aplică timp de 90 de zile calendaristice de la achiziție.
+014 Serviciul Concierge devine disponibil în termen de 10 zile de la primirea cardului Premium.
+015 Accesul în salon este permis în ziua călătoriei, nu în ajun.
+016 Pachetul World Elite Exclusiv oferă două vizite gratuite pe an în saloanele VIP ale aeroporturilor.
+017 Nu. Cardul Priority Pass nu se poate transmite altei persoane.
+018 Aplicația LoungeKey se descarcă din App Store sau Magazin Play.
+019 На дату выдачи или продления страхового полиса держателю должно быть меньше 76 лет.
+020 Da. Serviciul Concierge poate rezerva camere de hotel oriunde în lume.
+021 Sunt eligibile cardurile active Visa sau Mastercard, de debit sau de credit, emise de bancă pe numele titularului.
+022 Puteți atașa până la 10 carduri de plată.
+023 Da. Activați Bluetooth pe dispozitivele care urmează să fie împerecheate.
+024 Dacă solicitarea de atașare este respinsă, puteți contacta Serviciul suport carduri 24/24.
+025 Da. La retragerea numerarului trebuie să introduceți PIN-ul cardului la ATM.
+026 Da. Dacă ați blocat singur cardul prin MICB Mobile Banking, plățile prin Apple Pay rămân disponibile.
+027 Для блокировки токена Google Pay обратитесь в круглосуточную службу поддержки карт.
+028 Da. Ștergerea cardului din Apple Pay nu afectează utilizarea cardului fizic.
+029 Nu. Abonarea la MICB Mobile Banking se face doar personal de către client.
+030 Banca recomandă evitarea rețelelor Wi-Fi publice.
+031 Codul QR static MIA nu expiră și poate fi folosit pentru plăți repetate.
+032 Extrasul indică referința tranzacției, data și ora, suma, comisionul perceput și locul tranzacției.
+033 Возможность разблокировки зависит от причины блокировки, например утери или кражи карты.
+034 Selectați cardul și serviciul „Modificare PIN”, introduceți noul PIN de două ori și confirmați cu parola OTP primită.
+035 Шаблоны сохраняют банковские реквизиты электронного документа для его повторного создания.
+036 Да. Данные карты получателя можно отсканировать мобильным устройством для P2P-перевода со своей карты на карту другого банка.
+037 Nu. P2P by Phone este disponibil doar între deținătorii cardurilor emise de bancă.
+038 Autentificarea se bazează pe factori de cunoaștere, posesie și inerență.
+039 Со счёта карты отправителя сумма перевода списывается, на счёт карты получателя зачисляется.
+040 Банк не несёт ответственности за ошибку клиента в номере телефона получателя или сумме перевода.
+041 Serviciul suport P2P MICB este disponibil la +373 22 71-71-71, 24 de ore din 24, 7 zile pe săptămână.
+042 Nu. Transferul P2P MICB se poate iniția doar cu un card emis pe numele clientului.
+043 Pe iPhone instalați MICB Mobile Banking din App Store.
+044 Pentru disocierea dispozitivului vechi trebuie să sunați la Serviciul Suport și să parcurgeți identificarea.
+045 Перевод по номеру телефона доступен только клиентам банка — физическим лицам и выполняется между картами Moldindconbank.
+046 Sunt necesare numele, prenumele, codul fiscal și contul IBAN al beneficiarului.
+047 Este necesar un cont de card activ în euro.
+048 Для SWIFT-перевода в долларах нужен активный карточный счёт в долларах, открытый в банке.
+049 Нет. Международные SWIFT-переводы обрабатываются только в рабочие дни.
+050 Da. Pentru o solicitare RTP activă puteți alege „Refuzați” sau „Acceptați”.
+051 После открытия платёжной ссылки MIA пользователь попадает на промежуточную страницу Национального банка Молдовы.
+052 Da. Puteți face transferuri între conturile proprii de la diferite bănci sau instituții de plată dacă acestea sunt înrolate în MIA.
+053 В деталях платежа выберите «Creează destinația», сохраните шаблон и подтвердите действие через SCA.
+054 Plata programată se execută săptămânal sau lunar, conform frecvenței configurate.
+055 Программа Cashback предназначена для клиентов банка — физических лиц.
+056 Категория лояльности объединяет операции покупки товаров или услуг по одному или нескольким кодам MCC.
+057 Codul MCC are patru cifre și identifică categoria comerciantului după tipul de activitate.
+058 Limita lunară de cashback per cont este de 2 000 MDL, 100 USD sau 100 EUR, în funcție de valută.
+059 Nu. Suma decontată trebuie să depășească 100 MDL.
+060 При закрытии карты или карточного счёта начисленный по ним кешбэк аннулируется.
+061 Administrarea lunară a contului Gold din categoria General este gratuită.
+062 Administrarea lunară a contului Neon din categoria General costă 40 MDL.
+063 Обслуживание Mastercard Gold сверх пакета Gold категории General стоит 10 MDL в месяц.
+064 Pachetul de 15 SMS-notificări pentru Gold General costă 10 MDL.
+065 Pachetul nelimitat de SMS-notificări pentru Neon General costă 25 MDL.
+066 Для General Neon годовые ставки по неразрешённому овердрафту составляют 30% в MDL, 17% в USD и 17% в EUR.
+067 Retragerea de numerar la bancomatele Moldindconbank pentru categoria General costă 3 MDL.
+068 În categoria General, comisionul pentru retragere la ghișeul altei bănci din Republica Moldova este de 1% + 1,5 EUR.
+069 В категории General пополнение счёта переводом внутри сети банка бесплатно.
+070 Alimentarea contului de card prin SAPI în categoria General este gratuită.
+071 Da, alimentarea contului prin transfer SEPA este gratuită.
+072 В категории General и выписка в отделении, и ежемесячная выписка по электронной почте бесплатны.
+073 За смену PIN-кода в банкомате комиссия не взимается.
+074 Deblocarea cardului prin serviciul suport costă 5 MDL conform poziției B25 din categoria General.
+075 Pentru Premium Start, poziția A2 indică două valori lunare pentru administrarea contului, 0 MDL și 100 MDL.
+076 В указанной строке A2 для Premium Exclusive предусмотрены два размера платы за ведение счёта — 0 MDL и 200 MDL.
+077 Pentru administrarea gratuită a contului Premium Start, pragul plăților pentru bunuri și servicii este de 10 000 MDL.
+078 Da. Pragul pentru Premium Exclusive este de 15 000 MDL în plăți pentru bunuri și servicii. Transferurile nu se includ.
+079 În Premium Exclusive, taxa lunară pentru Mastercard World Elite suprapachet este de 250 MDL sau 0 MDL la atingerea pragului de 15 000 MDL în plăți pentru bunuri și servicii.
+080 В Premium Exclusive Family доплата за срочный перевыпуск отсутствует. Доставка карты за границу оплачивается отдельно.
+081 Pentru LoungeKey Premium Start se iau în calcul cele 35 de zile calendaristice anterioare vizitei, excluzând operațiunile din ultimele 5 zile lucrătoare.
+082 Pentru acces LoungeKey gratuit pentru până la șase persoane, pragul este de 18 000 MDL în plăți per card Mastercard World Elite din Premium Exclusive.
+083 În Premium Start serviciul Concierge este gratuit. Utilizatorul autorizat poate fi abonat de către deținătorul cardului deja abonat.
+084 В Premium Exclusive услуга персонального менеджера бесплатна, требуется предварительная запись.
+085 Managerul personal este gratuit pentru Premium Exclusive Family. Este necesară înscrierea prealabilă.
+086 Nu. Poziția B25 Premium exceptă de la gratuitate plățile către beneficiarii de pe lista indicată în tarifele băncii.
+087 Contul de card Gold Salarial pentru Bugetari se deschide în MDL.
+088 По позиции A4 Gold Salarial pentru Bugetari на каждого ребёнка владельца счёта от 7 до 18 лет предусмотрена одна карта Mastercard Gold или Visa Gold.
+089 Reemiterea obișnuită a cardului costă 50 MDL.
+090 Pachetul de 25 de SMS-notificări costă 0 MDL.
+091 Pachetul nelimitat de SMS-notificări costă 15 MDL.
+092 В категории Salarial pentru Bugetari снятие наличных в банкоматах и кассах Moldindconbank бесплатно.
+093 Da. B24 Salarial pentru Bugetari prevede o excepție de la gratuitate pentru beneficiarii de pe lista indicată de bancă.
+094 Contul de card se poate deschide în MDL, USD sau EUR.
+095 În categoria Social, Salarial se prevede câte un card Mastercard Gold, Visa Gold sau Debit Mastercard pentru fiecare copil al titularului cu vârsta de 7–18 ani.
+096 Emiterea sau reemiterea urgentă a unui card Gold Social, Salarial costă 100 MDL.
+097 Пакет из 25 SMS-уведомлений стоит 15 MDL.
+098 В B7 для Social, Salarial указаны 5 бесплатных снятий и комиссия 2 MDL.
+099 Разблокировка карты через службу поддержки бесплатна.
+100 Conform B26 Social, Salarial, se poate percepe comision dacă beneficiarul figurează pe lista excepțiilor de la gratuitate.
+102 Для срочного перевыпуска и отправки карты за границу по нужному адресу обратитесь в круглосуточную поддержку по номеру +373 22 78 55 77 или +373 22 54 89 40.
+105 Нет. Условия тарификации SMS-уведомлений, включая подсчёт сообщений в пакете и плату сверх пакета, не распространяются на технические SMS.
+108 Нет. Указание номера для SMS в MICB Mobile Banking не подключает SMS OTP.
+110 Банк и международные платёжные системы не отвечают за убытки в прямых отношениях держателя карты с продавцом.
+113 Держатель карты должен своевременно сообщать банку о любых изменениях предоставленных данных.
+115 Откройте MICB Mobile Banking и выберите карту, для которой нужно изменить PIN-код.
+119 Выберите карточный счёт в MDL, который хотите привязать к этому номеру телефона.
+123 Да. Поставщик устройства может вводить ограничения и минимальные требования к программному и аппаратному обеспечению.
+125 В Apple Pay и Google Pay доступна информация о последних 10 операциях с токеном данного устройства.
+128 Клиент обязан использовать подлинные карты, выпущенные на его имя и действительные на дату использования P2P MICB.
+131 После скидки Discount Club MICB итоговая сумма операции должна превышать 100 MDL или эквивалент в другой валюте.
+133 Sky Lounge Schengen este deschis între 05:00 și 22:00.
+134 Держатель карты или его представитель должен связаться с CA ASTERRA GRUP.
+136 В Apple Pay с подходящей картой можно платить у продавцов и в интернете, а также снимать наличные в бесконтактных банкоматах с помощью устройств Apple.
+139 Cashback — возврат части суммы покупки, оплаченной картой банка у продавца с MCC соответствующей категории лояльности.
+142 Держатель подтверждает правильность и достоверность предоставленных данных и обязуется оперативно сообщать банку об изменениях.
+144 Если зарплата не поступает более шести месяцев или клиент больше не работает в соответствующей организации, банк вправе применить тарифы категории General или Exclusiv.
+148 Если иной момент не указан, комиссии по карте Premium взимаются при совершении операции.
+202 Вход в MICB Mobile Banking подтверждается отпечатком пальца или распознаванием лица на привязанном устройстве в рамках SCA.
+206 В MICB Mobile Banking доступен обмен MDL, USD и EUR.
+209 Банк сразу блокирует сумму перевода на карточном счёте отправителя.
+212 Нет. При приостановке действия логина недоступны и вход в систему, и восстановление пароля.
+213 Abonarea se face prin MICB Web Banking sau din interfața MICB Mobile Banking.
+215 Курс конвертации устанавливает банк и публикует на странице https://www.micb.md/c/.
+218 Нет. Смена номера для SMS через MICB Mobile Banking не меняет номер для OTP.
+222 Да. Даже если меняется только номер телефона для SMS, взимается плата за изменение.
+225 SMS-уведомление — текстовое сообщение, переданное сервисом SMS-уведомлений через мобильного оператора на указанный для SMS номер.
+228 Банк не несёт ответственности за кражу, потерю или мошенническое использование карт Premium и Priority Pass.
+231 Предварительное бронирование для посещения VIP-зала не требуется.
+234 Priority Pass доступен держателям Premium Visa Platinum, Mastercard Platinum и Mastercard World Elite.
+237 Нужны совместимое устройство, Apple ID с авторизацией в iCloud либо активный личный аккаунт Google и установленная блокировка экрана паролем, отпечатком пальца или Face ID.
+240 Карту можно удалить через круглосуточную поддержку карт, удалив способ оплаты в Google Pay или аккаунте Google, удалив устройство через диспетчер Android либо удалив аккаунт Google. Другие способы описаны на support.google.com.
+243 Нет. Банк не отвечает за платежи с токеном, совершённые другими лицами.
+246 Да. Банк совместно с Visa International или Mastercard Worldwide может изменять, улучшать или прерывать предоставление 3D Secure без предварительного уведомления.
+248 Dacă accesul la numărul personal este limitat peste hotare, puteți folosi ATM OTP sau Mobile OTP pentru tranzacții online.
+249 Спор об оплате, доставке или качестве товаров и услуг разрешается исключительно между держателем карты и продавцом.
+252 Электронные документы, переданные через сервис, равнозначны лично поданным документам с собственноручной подписью и порождают те же права и обязанности.
+255 При отрицательном ответе банка получателя на авторизацию зачисления банк автоматически отменяет операцию или возвращает сумму в зависимости от типа транзакции.
+258 Тарифы и лимиты P2P MICB установлены в документах Moldindconbank о тарифах и лимитах обслуживания банковских карт.
+261 При полной или частичной отмене операции кешбэк отменяется или пересчитывается.
+264 Кешбэк накапливается на счёте лояльности в валюте подключённого к программе счёта.
+267 Стоимость SMS-уведомлений включает пакетные платежи за подключение, изменение условий, ежемесячное обслуживание и повторную активацию, а также плату за сообщения сверх пакета.
+269 Страховое возмещение выплачивается в течение 30 рабочих дней с момента подписания страхового акта.
+273 При смене номера или его неиспользовании дольше срока действия сообщите банку, чтобы отключить услугу от номера и избежать компрометации SMS OTP.
+276 Переведите устройство Apple Pay в режим пропажи через Find My Phone в настройках телефона.
+279 Puteți salva șablonul după finalizarea operațiunii P2P sau a plății pentru servicii, din ecranul de confirmare sau selectând tranzacția procesată din istoric.
+326 În Premium Start Family, poziția A3 indică un card Mastercard Gold sau Visa Gold. O altă linie precizează un card pentru fiecare copil al titularului cu vârsta de 7–18 ani.

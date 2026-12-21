@@ -83,6 +83,12 @@ def dataset(cases, variant="base"):
         raise ValueError("Unknown variant")
     rows = {}
     for key, case in cases.items():
+        if "clean_question" in case:
+            if variant == "base":
+                rows[key] = dict(id=key, clean=case["clean_question"], noisy=case["question"],
+                                 noise=case["noise_type"], language=case["language"], kind=case["kind"],
+                                 evidence_count=len(case["evidence"]))
+            continue
         if case.get("components"):
             continue  # Keep the original paired noise benchmark fixed.
         if variant == "base":
@@ -94,17 +100,75 @@ def dataset(cases, variant="base"):
             continue
         rows[key] = dict(id=key, clean=case["question"], noisy=noisy, noise=kind,
                          language=case["language"], kind=case["kind"])
+    if variant == "base":
+        # Use disjoint, reproducible samples of single-evidence Romanian questions.
+        eligible = [key for key in rows if rows[key]["language"] == "ro"
+                    and "clean_question" not in cases[key] and len(cases[key].get("evidence", [])) == 1]
+        eligible.sort(key=lambda key: sha256(key.encode()).digest())
+        for offset, name in enumerate(("ro_cyrillic", "ro_mixed")):
+            for source in eligible[offset:100:2]:
+                original = rows[source]
+                key = f"{source}-{name}"
+                noisy = romanian_script(original["clean"], mixed=name == "ro_mixed")
+                rows[key] = dict(original, id=key, source_id=source, noisy=noisy, noise=VARIANTS[name])
     return rows
+
+
+def cached_top10(metrics, case, strategy):
+    """Older runs stored the first hit but only the first five positions' coverage."""
+    if "first_rank" not in metrics:
+        return metrics
+    rank = metrics["first_rank"]
+    result = dict(metrics, reciprocal_rank_at_10=1 / rank if rank and rank <= 10 else 0)
+    if "complete_at_10" not in result:
+        if metrics["complete"] or not metrics["hit_at_10"]:
+            result["complete_at_10"] = metrics["complete"]
+        else:
+            required = set(range(1, len(case["evidence"]) + 1))
+            refs = case["expected_chunks"][strategy]
+            if refs and all(set(ref["evidence_ids"]) == required for ref in refs):
+                result["complete_at_10"] = True
+    return result
+
+
+BASE_MODES = ("clean", "noisy", "corrected")
+SPLIT_MODES = ("split", "corrected_split")
+NOISE_MODES = BASE_MODES + SPLIT_MODES
 
 
 def evaluate(cases, rows, ids, mode, search, statistics, reranker, grade, *, cache_only=False):
     """Use ordinary evaluation cache for clean text, isolate changed inputs by hash."""
+    # SQLite keys refer to source questions. Keep different variants of one
+    # source in separate batches so neither result overwrites the other.
+    batches = []
+    for key in ids:
+        source = rows[key].get("source_id", key)
+        for batch in batches:
+            if source not in batch:
+                break
+        else:
+            batch = {}
+            batches.append(batch)
+        batch[source] = key
+    results = {}
+    for batch in batches:
+        inputs = {source: rows[key] for source, key in batch.items()}
+        values = _evaluate_sources(cases, inputs, list(inputs), mode, search, statistics,
+                                   reranker, grade, cache_only=cache_only)
+        results.update({batch[source]: value for source, value in values.items()})
+    return results
+
+
+def _evaluate_sources(cases, rows, ids, mode, search, statistics, reranker, grade, *, cache_only):
     import json
     from .router import route_batch
 
-    if mode not in ("clean", "noisy", "corrected"):
+    if mode not in NOISE_MODES:
         raise ValueError("Unknown experiment")
     inputs = {key: rows[key]["clean" if mode == "clean" else "noisy"] for key in ids}
+    if mode in SPLIT_MODES:
+        from .decomposition import evaluate_plans
+        return evaluate_plans(cases, inputs, mode, search, statistics, reranker, grade, cache_only=cache_only)
     routing = route_batch(search.database, inputs, normalize=mode == "corrected", cache_only=cache_only)
     queries = routing.get("questions", inputs)
     method = "hybrid_stanza_llm"
@@ -122,6 +186,10 @@ def evaluate(cases, rows, ids, mode, search, statistics, reranker, grade, *, cac
             settings = json.dumps(dict(json.loads(settings), query_hash=sha256(query.encode()).hexdigest()),
                                   sort_keys=True)
         metrics = statistics.read(settings)[0].get(key)
+        if metrics is not None:
+            metrics = cached_top10(metrics, cases[key], strategy)
+            if not cache_only and "first_rank" in metrics and "complete_at_10" not in metrics:
+                metrics = None
         if metrics is None and cache_only:
             continue
         results[key] = dict(question=query, route=route, metrics=metrics)

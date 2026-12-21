@@ -4,9 +4,32 @@ import json
 from pathlib import Path
 import sqlite3
 import struct
+from functools import lru_cache
 
 DEFAULT_DB = Path("data/questions.sqlite3")
 DEFAULT_SOURCE = Path("eval/retriever_questions.jsonl")
+
+
+@lru_cache(maxsize=4)
+def _chunk_texts(strategy):
+    suffixes = {"paragraph": "", "section": "-section",
+                "section_with_parent": "-section_with_parent", "sliding_window": "-sliding_window"}
+    if strategy not in suffixes:
+        raise ValueError(f"Неизвестная стратегия чанкинга: {strategy}")
+    path = Path("parsed") / f"chunks{suffixes[strategy]}.jsonl"
+    if not path.is_file():
+        raise FileNotFoundError(f"Не найден файл чанков: {path}")
+    with path.open(encoding="utf-8") as stream:
+        return {c["id"]: c["embedding_text"] for c in map(json.loads, stream) if c}
+
+
+def _restore_chunk_text(strategy, chunk):
+    if "text" not in chunk:
+        texts = _chunk_texts(strategy)
+        if chunk["id"] not in texts:
+            raise ValueError(f"Чанк {chunk['id']} не найден для стратегии {strategy}")
+        chunk["text"] = texts[chunk["id"]]
+    return chunk
 
 
 class QuestionDB:
@@ -56,8 +79,8 @@ class QuestionDB:
                 cases[key] = dict(case, id=key, question=text)
             for key, strategy, chunk, evidence, metadata in db.execute(
                     "SELECT * FROM expected_chunks ORDER BY rowid"):
-                cases[key]["expected_chunks"][strategy].append(
-                    dict(json.loads(metadata), id=chunk, evidence_ids=json.loads(evidence)))
+                reference = dict(json.loads(metadata), id=chunk, evidence_ids=json.loads(evidence))
+                cases[key]["expected_chunks"][strategy].append(_restore_chunk_text(strategy, reference))
             return cases
 
     @staticmethod

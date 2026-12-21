@@ -33,9 +33,24 @@ class RouterError(Exception):
     pass
 
 
-def classify(texts, model, *, normalize=False):
+def structured_response(questions, model, prompt, schema):
     from openai import OpenAI
 
+    with OpenAI(timeout=45, max_retries=1) as client:
+        response = client.chat.completions.create(
+            model=model, temperature=0,
+            messages=[{"role": "system", "content": prompt},
+                      {"role": "user", "content": json.dumps(questions, ensure_ascii=False)}],
+            response_format={"type": "json_schema", "json_schema": {
+                "name": "routes", "strict": True, "schema": schema}},
+        )
+    labels = json.loads(response.choices[0].message.content)
+    if not isinstance(labels, dict) or labels.keys() != questions.keys():
+        raise ValueError("Invalid positions")
+    return labels
+
+
+def classify(texts, model, *, normalize=False):
     prompt = NORMALIZE if normalize else PROMPT
     questions = {str(i): text for i, text in enumerate(texts)}
     schema = {
@@ -50,17 +65,7 @@ def classify(texts, model, *, normalize=False):
                 "properties": {"question": {"type": "string"}, "route": label},
                 "required": ["question", "route"]}
     try:
-        with OpenAI(timeout=45, max_retries=1) as client:
-            response = client.chat.completions.create(
-                model=model, temperature=0,
-                messages=[{"role": "system", "content": prompt},
-                          {"role": "user", "content": json.dumps(questions, ensure_ascii=False)}],
-                response_format={"type": "json_schema", "json_schema": {
-                    "name": "routes", "strict": True, "schema": schema}},
-            )
-        labels = json.loads(response.choices[0].message.content)
-        if not isinstance(labels, dict) or labels.keys() != questions.keys():
-            raise ValueError("Invalid positions")
+        labels = structured_response(questions, model, prompt, schema)
         if normalize:
             for key, item in labels.items():
                 if item["route"] not in ("tariff", "general") or not isinstance(item["question"], str):

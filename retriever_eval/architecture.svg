@@ -66,6 +66,6 @@
 <text x="550" y="1194" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Повторный запрос статистики → память → SQLite → расчёт недостающих результатов</text>
 <text x="550" y="1219" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Отдельно сохраняются решения роутера, выходы LLM и Stanza, векторы вопросов и оценки BGE.</text>
 <text x="550" y="1244" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Сравнение по режиму поиска, эмбеддингу, чанкингу, языку и типу вопроса.</text>
-<text x="550" y="1310" font-size="18" font-weight="700" fill="#375675" text-anchor="middle">Другие режимы    •    Semantic    /    BM25    /    BM25 + Stanza + LLM    /    Hybrid RRF</text>
+<text x="550" y="1310" font-size="18" font-weight="700" fill="#375675" text-anchor="middle">Другие режимы    •    Semantic    /    BM25    /    BM25 + Stanza + LLM</text>
 <text x="550" y="1339" font-size="18" font-weight="400" fill="#20364c" text-anchor="middle">Управление BGE    •    выключен    /    всегда включён    /    Oracle по разметке    /    LLM Router</text>
 </svg>

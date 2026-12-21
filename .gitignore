@@ -10,3 +10,11 @@ dist/
 /.env
 /eval/retriever_questions.jsonl
 /data/questions.sqlite3*
+/eval/employee_noisy.jsonl
+/data/employee_questions.sqlite3*
+/data/retriever_quality.sqlite3*
+/eval/quality/ragas_top20.jsonl
+/eval/quality/rankings.jsonl
+/data/multi_evidence.sqlite3*
+
+/data/multi_evidence_pilot.sqlite3*

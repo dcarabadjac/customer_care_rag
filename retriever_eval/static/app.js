@@ -5,13 +5,12 @@ const elements = Object.fromEntries(
 );
 const state = { cases: [], selected: null, running: false, controller: null, batch: null, view: "questions", hasSummary: false, reference: null };
 const methods = {
-  hybrid: "Гибридный · RRF",
-  hybrid_stanza_llm: "Гибридный · Stanza + LLM",
+  hybrid_stanza_llm: "Гибридный",
   semantic: "Векторный",
   bm25: "BM25",
   bm25_stanza_llm: "BM25 · Stanza + LLM",
 };
-const hybridMethods = ["hybrid", "hybrid_stanza_llm"];
+const hybridMethods = ["hybrid_stanza_llm"];
 const expandedMethods = ["bm25_stanza_llm", "hybrid_stanza_llm"];
 const kinds = { text: "Текст", tariff: "Тариф", table: "Таблица" };
 const number = new Intl.NumberFormat("ru", { maximumFractionDigits: 3 });
@@ -24,7 +23,20 @@ function node(tag, text, className) {
   return item;
 }
 
+const employeeView = location.pathname.startsWith("/employee");
+const multiView = location.pathname === "/multi" || location.pathname.startsWith("/multi/");
+if (multiView) {
+  document.querySelector(".intro p").textContent = "50 пилотных вопросов с несколькими необходимыми фрагментами. Эталонные ответы требуют проверки.";
+  elements["noise-view"].hidden = true;
+}
+if (employeeView) {
+  document.title = "Запросы сотрудников · Retriever Eval";
+  document.querySelector(".intro h1").textContent = "Запросы сотрудников";
+  document.querySelector(".intro p").textContent = "Синтетические обращения с шумом. Для полного ответа нужны два или три чанка.";
+}
 async function request(url, options) {
+  if (employeeView) url = "/employee" + url;
+  else if (multiView) url = "/multi" + url;
   const response = await fetch(url, options);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "Ошибка запроса.");
@@ -66,12 +78,10 @@ function controls() {
   const selected = strategies().length > 0;
   const comparing = state.view === "statistics";
   const mode = elements["rerank-mode"];
-  elements["rerank-settings"].hidden = state.view === "rrf";
-  for (const option of Array.from(mode.options).slice(3)) option.hidden = !comparing;
-  if (!comparing && !["off", "on", "llm"].includes(mode.value)) {
-    mode.value = "off";
-    elements["rerank-note"].textContent = "";
-  }
+  elements["rerank-settings"].hidden = state.view !== "questions";
+  const selectedModes = selectedSearchModes();
+  elements["compare-bge"].hidden = !selectedModes.some(value => value.includes(":"));
+  elements["compare-router-note"].hidden = !selectedModes.some(value => value.endsWith(":llm"));
   mode.disabled = elements["unload-reranker"].disabled = state.running;
   elements["rerank-depth"].disabled = state.running || mode.value === "off";
   const plan = comparisonPlan();
@@ -80,7 +90,7 @@ function controls() {
     : state.view !== "rrf" && hybridMethods.includes(elements.method.value);
   for (const id of ["method", "embedding-model", "dimensions"]) elements[id].closest("label").hidden = comparing;
   elements.comparison.hidden = !comparing;
-  for (const box of elements.comparison.querySelectorAll("input, select")) box.disabled = state.running;
+  for (const box of elements.comparison.querySelectorAll("input, select, button")) box.disabled = state.running;
   elements["compare-count"].textContent = plan.length && selected
     ? `Комбинаций: ${plan.length * strategies().length} · Вопросов на каждую: ${groupSize} из ${state.cases.length}. Для новых эмбеддингов возможны платные запросы.`
     : "Выберите хотя бы один метод, модель и стратегию.";
@@ -101,6 +111,27 @@ function controls() {
 }
 
 function changeView(view) {
+  const diagram = view === "architecture";
+  elements.architecture.hidden = !diagram;
+  const noise = view === "noise";
+  elements["noise-panel"].hidden = !noise;
+  elements["noise-view"].setAttribute("aria-pressed", String(noise));
+  elements["dataset-size"].style.visibility = noise ? "hidden" : "";
+  const ragas = view === "ragas";
+  elements["ragas-panel"].hidden = !ragas;
+  elements["ragas-view"].setAttribute("aria-pressed", String(ragas));
+  const generation = view === "generation";
+  elements["gen-panel"].hidden = !generation;
+  elements["gen-view"].setAttribute("aria-pressed", String(generation));
+  elements.workbench.hidden = diagram || noise || generation || ragas;
+  elements["architecture-view"].setAttribute("aria-pressed", String(diagram));
+  if (diagram || location.hash === "#architecture") {
+    history.replaceState(null, "", location.pathname + location.search + (diagram ? "#architecture" : ""));
+  }
+  if (diagram || noise || generation || ragas) {
+    for (const id of ["question-view", "statistics-view", "rrf-view"]) elements[id].setAttribute("aria-pressed", "false");
+    return;
+  }
   state.view = view;
   const questions = view === "questions";
   const statistics = view === "statistics";
@@ -120,7 +151,7 @@ function changeView(view) {
   for (const option of elements.method.options) {
     option.disabled = rrf && !hybridMethods.includes(option.value);
   }
-  if (rrf && !hybridMethods.includes(elements.method.value)) elements.method.value = "hybrid";
+  if (rrf && !hybridMethods.includes(elements.method.value)) elements.method.value = "hybrid_stanza_llm";
   controls();
 }
 
@@ -141,6 +172,7 @@ function showList() {
     button.type = "button";
     button.setAttribute("aria-current", String(item.id === state.selected));
     button.append(node("span", `${item.id} · ${item.language.toUpperCase()} · ${kinds[item.kind]}`, "item-meta"));
+    if (item.noise_type) button.append(node("span", item.noise_type + " · " + item.evidence_count + " фрагм.", "item-meta"));
     button.append(document.createTextNode(item.question));
     button.addEventListener("click", () => selectQuestion(item.id));
     row.append(button);
@@ -215,29 +247,29 @@ function rerankDepth() {
 for (const id of ["rerank-mode", "rerank-depth"]) {
   elements[id].addEventListener("change", () => {
     const mode = elements["rerank-mode"].value;
-    elements["rerank-note"].textContent = ["llm", "compare-llm"].includes(mode)
+    elements["rerank-note"].textContent = mode === "llm"
       ? "LLM Router отключает BGE для прямых запросов по тарифам. Новые вопросы отправляются в OpenAI для платной классификации. Решения сохраняются в SQLite."
-      : ["oracle", "all"].includes(mode)
-      ? "Oracle использует эталонную разметку только для оценки. Тарифы — без BGE, текст и таблицы — с BGE."
       : rerankDepth()
       ? "BGE оценивает исходный вопрос и текст чанка локально. Первый запуск загружает модель в память." : "";
     controls();
   });
 }
-elements["unload-reranker"].addEventListener("click", async () => {
-  const button = elements["unload-reranker"];
+async function unloadReranker(event) {
+  const button = event.currentTarget;
+  const note = elements[button.id === "compare-unload" ? "compare-bge-status" : "rerank-note"];
   button.disabled = true;
   try {
     await request("/api/unload-reranker", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
     });
-    elements["rerank-note"].textContent = "BGE выгружен. Оценки сохранены в SQLite.";
+    note.textContent = "BGE выгружен. Оценки сохранены в SQLite.";
   } catch (error) {
-    elements["rerank-note"].textContent = error.message;
+    note.textContent = error.message;
   } finally {
     button.disabled = state.running;
   }
-});
+}
+for (const id of ["unload-reranker", "compare-unload"]) elements[id].addEventListener("click", unloadReranker);
 
 async function search(id, strategy, method, model, dimensions, signal, rrfK, metricsOnly = false, depth = 0) {
   const body = JSON.stringify({
@@ -385,7 +417,7 @@ function metricsTable(jobs, comparison) {
   const heading = node("tr");
   const headings = ["Стратегия", "Успешно", "Ошибки", "Hit@5", "Hit@10", "MRR@5"];
   if (comparison) headings.unshift("Метод", "Модель · размерность");
-  headings.push("Complete@5");
+
   for (const title of headings) {
     const cell = node("th", title);
     cell.scope = "col";
@@ -400,7 +432,7 @@ function metricsTable(jobs, comparison) {
     const hit = value => stats.ok ? `${value} / ${stats.ok} (${metric(value, percent)})` : "—";
     const values = [strategy, stats.ok, stats.errors, hit(stats.hit), hit(stats.hitAt10), metric(stats.rr, number)];
     if (comparison) values.unshift(job.title, job.label);
-    values.push(hit(stats.complete));
+
     for (const value of values) row.append(node("td", value));
     body.append(row);
   }
@@ -496,7 +528,7 @@ async function run(scope) {
   const rrfK = useRrfK ? input.valueAsNumber : undefined;
   const depth = rerankDepth();
   const useRouter = elements["rerank-mode"].value === "llm";
-  const modelLabel = `${model} (${dimensions})${useRouter ? ` · LLM Router top-${depth}` : depth ? ` · BGE top-${depth}` : ""}${useRrfK ? ` · rrf_k = ${rrfK}` : ""}`;
+  const modelLabel = `${model} (${dimensions})${useRouter ? ` · BGE Top-${depth} · LLM Router` : depth ? ` · BGE top-${depth}` : ""}${useRrfK ? ` · rrf_k = ${rrfK}` : ""}`;
   const totals = emptyTotals(selected);
   state.running = true;
   state.controller = new AbortController();
@@ -787,15 +819,17 @@ elements.method.addEventListener("change", () => {
 elements.run.addEventListener("click", () => run("question"));
 elements.batch.addEventListener("click", () => run("filtered"));
 elements["run-all"].addEventListener("click", runComparison);
-for (const id of ["show-chart", "show-method-chart"]) {
+for (const id of ["show-chart", "show-method-chart", "line-metric", "line-model"]) {
   elements[id].addEventListener("change", drawComparison);
 }
 elements.stop.addEventListener("click", () => state.controller?.abort());
 
 request("/api/cases").then(data => {
   state.cases = data.cases;
+  setupGeneration(data.cases);
+
   for (const id of ["scope", "stats-scope"]) {
-    elements[id].closest("label").hidden = !data.cases.some(item => item.scope === "compound");
+    elements[id].closest("label").hidden = new Set(data.cases.map(item => item.scope)).size < 2;
   }
   setupComparison(data);
   elements["rrf-values"].value = data.rrf_values.join(", ");
@@ -880,7 +914,16 @@ function setupComparison(data) {
     elements[group].append(label);
   }
   for (const [method, title] of Object.entries(methods)) {
-    addChoice("compare-methods", method, title, method === "hybrid");
+    if (method === "hybrid_stanza_llm") {
+      addChoice("compare-methods", method, "Гибридный · без BGE", true);
+      addChoice("compare-methods", method + ":on", "Гибридный · с BGE", false);
+      addChoice("compare-methods", method + ":llm", "Гибридный · BGE + LLM Router", false);
+    } else {
+      addChoice("compare-methods", method, title, false);
+      addChoice("compare-extra", method + ":on", title + " · с BGE", false);
+      addChoice("compare-extra", method + ":llm", title + " · BGE + LLM Router", false);
+    }
+    addChoice("compare-extra", method + ":oracle", title + " · Oracle", false);
   }
   for (const [model, sizes] of Object.entries(data.dimension_collections)) {
     for (const size of Object.keys(sizes).map(Number)) {
@@ -892,18 +935,22 @@ function setupComparison(data) {
   }
 }
 
+function selectedSearchModes() {
+  return Array.from(document.querySelectorAll("#compare-methods input:checked, #compare-extra input:checked"),
+    box => box.value);
+}
+
 function comparisonPlan() {
   const checked = id => Array.from(elements[id].querySelectorAll("input:checked"), box => box.value);
   const models = checked("compare-models").map(value => JSON.parse(value));
-  const mode = elements["rerank-mode"].value;
-  const variants = mode === "compare-llm" ? ["off", "on", "oracle", "llm"]
-    : mode === "all" ? ["off", "on", "oracle"] : mode === "both" ? ["off", "on"] : [mode];
-  return checked("compare-methods").flatMap(method => {
+  return selectedSearchModes().flatMap(choice => {
+    const [method, variant = "off"] = choice.split(":");
     const lexical = method.startsWith("bm25");
-    return variants.flatMap(variant => (lexical ? models.slice(0, 1) : models).map(config => ({
-      ...config, method, lexical, llm: variant === "llm", oracle: variant === "oracle", depth: variant === "off" ? 0 : rerankDepth(),
+    return (lexical ? models.slice(0, 1) : models).map(config => ({
+      ...config, method, lexical, llm: variant === "llm", oracle: variant === "oracle",
+      depth: variant === "off" ? 0 : Number(elements["compare-depth"].value),
       label: lexical ? "Без эмбеддинга" : config.name + " · " + config.dimensions,
-    })));
+    }));
   });
 }
 
@@ -996,14 +1043,13 @@ async function runComparison() {
       const {method, model, dimensions} = job;
       const rank = hybridMethods.includes(method) ? rrfK : undefined;
       job.title = methods[method] + (rank === undefined ? "" : " · k=" + rank)
-        + (job.llm ? ` · LLM Router ${job.depth}` : job.oracle ? ` · Oracle ${job.depth}` : job.depth ? ` · BGE ${job.depth}` : " · без BGE");
+        + (job.llm ? ` · BGE Top-${job.depth} · LLM Router` : job.oracle ? ` · Oracle ${job.depth}` : job.depth ? ` · BGE ${job.depth}` : rank !== undefined ? " · без BGE" : "");
       job.results = Object.fromEntries(selected.map(key => [key, new Map()]));
       comparisonJobs.push(job);
-      // Reuse the two baseline runs for either router.
+      // Reuse matching baseline rows; a missing BGE branch still needs retrieval.
       const branches = job.oracle || job.llm ? comparisonJobs.filter(other => !other.oracle && !other.llm &&
         other.method === method && other.model === model && other.dimensions === dimensions) : [];
       if (branches.length) {
-        job.derived = true;
         for (const branch of branches) {
           for (const strategy of selected) {
             for (const [id, result] of branch.results[strategy]) {
@@ -1013,8 +1059,11 @@ async function runComparison() {
             }
           }
         }
-        updateComparison();
-        continue;
+        if ([0, job.depth].every(depth => branches.some(branch => branch.depth === depth))) {
+          job.derived = true;
+          updateComparison();
+          continue;
+        }
       }
       if (!force) {
         const depths = job.oracle || job.llm ? [0, job.depth] : [job.depth];
@@ -1088,28 +1137,104 @@ function comparisonGroups(results, byMethod) {
   }));
 }
 
+function drawMethodLines(container) {
+  const target = comparisonCases().length;
+  const groups = comparisonGroups(comparisonJobs, true);
+  const chooser = elements["line-model"];
+  const previous = chooser.value;
+  chooser.replaceChildren(...groups.map(g => new Option(g.title, g.title)));
+  if (groups.some(g => g.title === previous)) chooser.value = previous;
+  elements["line-options"].hidden = !groups.length;
+  if (!target || !groups.length) return;
+  const {title, jobs} = groups[chooser.selectedIndex];
+  const chunking = Object.keys(jobs[0].totals);
+  if (!chunking.length) return;
+  const series = jobs.map(job => job.title);
+  const palette = ["#08745b", "#315ec0", "#b34c13", "#8548a3", "#b32262", "#097d99",
+    "#78600b", "#514ac3", "#ab342c", "#427c13", "#27668a", "#8e5267",
+    "#4d607a", "#a45398", "#087d7a"];
+  const colors = series.map((_, i) => palette[i] ?? `hsl(${i * 137.508 % 360}, 70%, 36%)`);
+  const [metric, field, format] = elements["line-metric"].value === "rr"
+    ? ["MRR@5", "rr", number] : ["Hit@5", "hit", percent];
+  const heading = metric + " по стратегиям чанкинга · " + title;
+  const panel = node("section", null, "compare-plot method-lines");
+  const legend = node("ul", null, "rrf-legend");
+  const step = Math.max(168, 820 / chunking.length);
+  const width = Math.ceil(70 + chunking.length * step);
+  const height = 332 + series.length * 21;
+  const svg = svgNode("svg", {viewBox: `0 0 ${width} ${height}`, width, role: "img", "aria-label": heading});
+  const x = i => 60 + step * (i + .5);
+  const y = ratio => 278 - 250 * (Math.max(.5, ratio) - .5) / .5;
+  const label = (text, px, py, attrs = {}) => svgNode("text", {
+    x: px, y: py, "text-anchor": "middle", "font-size": 13, fill: "#354a43", ...attrs,
+  }, text);
+  for (let tick = 5; tick <= 10; tick++) {
+    const py = y(tick / 10);
+    svg.append(label(format.format(tick / 10), 49, py + 4, {"text-anchor": "end"}),
+      svgNode("line", {x1: 60, x2: width - 10, y1: py, y2: py, stroke: "#d5e0d6"}));
+  }
+  chunking.forEach((key, i) => {
+    svg.append(svgNode("line", {x1: x(i), x2: x(i), y1: 28, y2: 278, stroke: "#d5e0d6", "stroke-dasharray": "3 5"}),
+      label(key, x(i), 302, {"font-weight": 700}));
+  });
+  const marks = svgNode("g", {});
+  jobs.forEach((job, j) => {
+    const color = colors[j];
+    const item = node("li");
+    const swatch = svgNode("svg", {viewBox: "0 0 18 10", "aria-hidden": true});
+    swatch.append(svgNode("line", {x1: 0, x2: 18, y1: 5, y2: 5, stroke: color, "stroke-width": 2.5}),
+      svgNode("circle", {cx: 9, cy: 5, r: 4, fill: color}));
+    item.append(swatch, document.createTextNode(job.title));
+    legend.append(item);
+    let path = "", connected = false;
+    chunking.forEach((key, i) => {
+      const stats = job.totals[key];
+      const complete = stats.ok === target;
+      const ratio = stats[field] / target;
+      const value = complete ? (ratio < .5 ? "↓ " : "") + format.format(ratio) : "—";
+      const hint = [key, job.title, job.label, value].join(" · ");
+      const cell = label(value, x(i), 328 + j * 21, {fill: color, "font-weight": 600});
+      cell.append(svgNode("title", {}, hint));
+      marks.append(cell);
+      if (!complete) { connected = false; return; }
+      path += (connected ? " L" : "M") + x(i) + " " + y(ratio);
+      connected = true;
+      const dot = svgNode("circle", {cx: x(i), cy: y(ratio), r: 4.8, fill: color, stroke: "white", "stroke-width": 1.5});
+      dot.append(svgNode("title", {}, hint));
+      marks.append(dot);
+    });
+    if (path) svg.append(svgNode("path", {d: path, fill: "none", stroke: color, "stroke-width": 2.6, "stroke-linejoin": "round"}));
+  });
+  svg.append(marks);
+  const scroll = node("div", null, "table-wrap");
+  scroll.append(svg);
+  const filters = ["stats-language", "stats-kind", "stats-scope"].map(id => elements[id].selectedOptions[0].textContent);
+  panel.append(node("h3", heading), chartDownloads(svg, heading, [...filters, "N = " + target].join(" · "), series, colors), legend, scroll);
+  if (chunking.length === 1) panel.append(node("p", "Выберите несколько стратегий чанкинга, чтобы соединить точки линиями.", "muted"));
+  if (jobs.some(job => job.lexical && groups.length > 1)) panel.append(node("p", "Результат BM25 общий для всех моделей.", "muted"));
+  container.append(panel);
+}
+
 function drawComparison() {
   const container = elements["comparison-charts"];
   container.replaceChildren();
-  if (elements["show-method-chart"].checked) drawPlots(container, true);
-  if (elements["show-chart"].checked) drawPlots(container, false);
+  elements["line-options"].hidden = true;
+  if (elements["show-method-chart"].checked) drawMethodLines(container);
+  if (elements["show-chart"].checked) drawModelBars(container);
 }
 
-function drawPlots(container, byMethod) {
-  for (const {title, jobs} of comparisonGroups(comparisonJobs, byMethod)) {
+function drawModelBars(container) {
+  for (const {title, jobs} of comparisonGroups(comparisonJobs, false)) {
     const series = Object.keys(jobs[0].totals);
     const target = comparisonCases().length;
     if (!target || !jobs.some(job => series.some(key => job.totals[key].ok === target))) continue;
     for (const [metric, field, format] of [["Hit@5", "hit", percent], ["MRR@5", "rr", number]]) {
       const panel = node("section", null, "compare-plot");
-      const heading = metric + (byMethod ? " по режимам поиска · " : " по моделям · ") + title;
+      const heading = metric + " по моделям · " + title;
       panel.append(node("h3", heading));
-      if (byMethod && jobs.some(job => job.lexical) && jobs.some(job => !job.lexical)) {
-        panel.append(node("p", "Для BM25 показан общий результат без эмбеддингов.", "muted"));
-      }
       const colors = ["#24684e", "#3057a2", "#a04b19", "#825498"];
       const legend = node("ul", null, "rrf-legend");
-      const groupWidth = Math.max(byMethod ? 285 : 156, series.length * 54 + 22);
+      const groupWidth = Math.max(156, series.length * 54 + 22);
       const width = Math.max(600, 80 + jobs.length * groupWidth);
       const slot = Math.min(64, ((width - 68) / jobs.length - 22) / series.length);
       const barWidth = slot - 8;
@@ -1124,7 +1249,7 @@ function drawPlots(container, byMethod) {
       }
       const x = i => 58 + (width - 68) * (i + .5) / jobs.length;
       jobs.forEach((job, i) => {
-        const [first, ...rest] = byMethod ? job.title.split(" · ") : job.label.split(" · ");
+        const [first, ...rest] = job.label.split(" · ");
         svg.append(label(first, x(i), 267));
         if (rest.length) svg.append(label(rest.join(" · "), x(i), 286));
       });
@@ -1159,4 +1284,260 @@ function drawPlots(container, byMethod) {
       container.append(panel);
     }
   }
+}
+
+const mapExamples = {
+  tariff: ["Какая комиссия за снятие наличных с карты Neon?", "скока возьмут за сняте налички с Neon",
+    "Запрошен конкретный тариф. После RRF сохраняем исходный порядок и берём первые 10 чанков."],
+  general: ["Как временно заблокировать карту?", "как времено заблакировать карту",
+    "Нужна инструкция. BGE сравнивает вопрос с 20 кандидатами RRF и возвращает 10 лучших."],
+};
+function showMapExample(route) {
+  const [question, noisy, explanation] = mapExamples[route];
+  const normalize = elements["map-normalize"].checked;
+  for (const button of elements.architecture.querySelectorAll("[data-route]")) {
+    const active = button.dataset.route === route;
+    button.setAttribute("aria-pressed", String(active));
+    elements["map-" + button.dataset.route].classList.toggle("active", active);
+  }
+  elements["map-input"].textContent = normalize ? noisy : question;
+  elements["map-router-label"].textContent = normalize ? "Normalizer + LLM Router" : "LLM Router";
+  elements["map-query"].textContent = (normalize ? question + " · " : "") + "Маршрут → " + route;
+  elements["map-explanation"].textContent = explanation;
+}
+for (const button of elements.architecture.querySelectorAll("[data-route]")) {
+  button.onclick = () => showMapExample(button.dataset.route);
+}
+elements["map-normalize"].onchange = () =>
+  showMapExample(elements.architecture.querySelector('[data-route][aria-pressed="true"]').dataset.route);
+showMapExample("tariff");
+elements["noise-view"].onclick = () => changeView("noise");
+if (location.hash === "#noise") {
+  history.replaceState(null, "", location.pathname + location.search);
+  changeView("noise");
+}
+elements["architecture-view"].onclick = () => changeView("architecture");
+if (location.hash === "#architecture") changeView("architecture");
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#architecture") changeView("architecture");
+  else if (!elements.architecture.hidden) changeView(state.view);
+});
+
+function setupGeneration(cases) {
+  const get = name => elements["gen-" + name];
+  let candidates = [], stopped = false;
+  const metrics = {faithfulness: "Faithfulness", relevancy: "Answer Relevancy"};
+  const fmt = value => Number.isFinite(value) ? value.toFixed(3) : "—";
+  function selection() {
+    const all = get("size").value === "all";
+    const start = all ? 0 : get("question").selectedIndex;
+    return all ? candidates : candidates.slice(start, start + Number(get("size").value));
+  }
+  function update() {
+    const count = selection().length;
+    get("question").disabled = get("size").value === "all";
+    get("count").textContent = "Выбрано " + count + " из " + candidates.length;
+    get("run").disabled = !count;
+    get("run").textContent = (get("online").checked ? "Оценить" : "Только кеш") + " (" + count + ")";
+    get("note").textContent = get("source").value === "gold"
+      ? "Проверка генерации на размеченных абзацах. Поиск и Qdrant не требуются."
+      : "Cohere v4 · 1536 · Paragraph · Hybrid RRF k=1 · LLM Router · BGE Top-20 для general. В ответ попадает до 5 чанков и 8000 символов.";
+  }
+  function reset() {
+    get("online").checked = false;
+    get("results").replaceChildren();
+    get("status").textContent = "";
+    for (const key of Object.keys(metrics)) get(key).textContent = "—";
+    update();
+  }
+  function filter() {
+    const lang = get("lang").value, topic = get("topic").value;
+    candidates = cases.filter(c => (!lang || lang === c.language) &&
+      (!topic || (topic === "tariff") === (c.kind === "tariff")));
+    get("question").replaceChildren(...candidates.map(c => new Option(c.id + " · " + c.question, c.id)));
+    reset();
+  }
+  function display(c, result, results) {
+    const card = node("details", null, "panel");
+    card.open = results.length === 1;
+    card.append(node("summary", c.id + " · " + c.question));
+    const scores = [];
+    for (const [key, title] of Object.entries(metrics)) {
+      const values = results.map(r => r.scores[key]).filter(Number.isFinite);
+      get(key).textContent = values.length
+        ? fmt(values.reduce((a,b) => a + b, 0) / values.length) + " · n = " + values.length : "—";
+      scores.push(title + " " + fmt(result.scores[key]));
+    }
+    card.append(node("p", scores.join("   ·   ")),
+      node("p", "Генератор " + result.model + " · Судья " + result.judge +
+        (result.route ? " · " + result.route : ""), "muted"),
+      node("p", result.answer || "Ответа в кеше пока нет."));
+    if (result.error) card.append(node("p", result.error, "error"));
+    if (result.passages?.length) {
+      const context = node("details");
+      context.append(node("summary", "Контекст · " + result.passages.length));
+      for (const p of result.passages) {
+        const article = node("article");
+        article.append(node("small", p.label + " " + p.source + " · стр. " + p.pages.join(", "), "muted"), node("p", p.text));
+        context.append(article);
+      }
+      card.append(context);
+    }
+    get("results").append(card);
+  }
+  get("lang").onchange = get("topic").onchange = filter;
+  get("source").onchange = get("size").onchange = get("question").onchange = reset;
+  get("online").onchange = update;
+  get("stop").onclick = () => { stopped = true; get("status").textContent = "Остановка после текущего вопроса…"; };
+  get("run").onclick = async () => {
+    const selected = selection(), results = [], online = get("online").checked;
+    const source = get("source").value;
+    stopped = false;
+    get("controls").disabled = get("run").disabled = true;
+    get("stop").disabled = false;
+    get("results").replaceChildren();
+    for (const key of Object.keys(metrics)) get(key).textContent = "—";
+    try {
+      for (const c of selected) {
+        if (stopped) break;
+        get("status").textContent = c.id + " · " + (results.length + 1) + " из " + selected.length;
+        const data = await request("/api/generation", {method:"POST", headers:{"Content-Type":"application/json"},
+          body: JSON.stringify({id:c.id, source, online})});
+        results.push(data);
+        display(c, data, results);
+        if (data.error) { get("status").textContent = c.id + " · " + data.error; return; }
+      }
+      get("status").textContent = (stopped ? "Остановлено" : "Готово") + " · ответов " +
+        results.filter(r => r.answer).length + " из " + selected.length;
+    } catch (error) {
+      get("status").textContent = error.message;
+    } finally {
+      get("controls").disabled = get("online").checked = false;
+      get("stop").disabled = true;
+      update();
+    }
+  };
+  get("view").onclick = () => changeView("generation");
+  filter();
+}
+
+{
+  const get = id => elements["ragas-" + id];
+  let questions = [], stopped = false, busy = false;
+  const titles = {context_precision:"Context Precision", context_recall:"Context Recall"};
+  const chosen = () => [...get("metrics").querySelectorAll("input:checked")].map(x => x.value);
+  function refresh() {
+    get("run").disabled = busy || !questions.length || !chosen().length;
+    get("run").textContent = get("online").checked ? "Рассчитать весь набор" : "Только кеш";
+  }
+  let contextRequest = 0;
+  async function showContext() {
+    const key = get("context-question").value;
+    const sequence = ++contextRequest;
+    const target = get("context-items");
+    target.replaceChildren();
+    if (!key) return;
+    get("context-status").textContent = "Загрузка…";
+    try {
+      const params = new URLSearchParams({dataset:get("dataset").value, id:key, preprocessing:get("preprocessing").value});
+      const response = await fetch("/api/ragas-context?" + params);
+      const data = await response.json();
+      if (sequence !== contextRequest) return;
+      if (!response.ok) throw new Error(data.error || "Не удалось загрузить выдачу");
+      const paragraphs = data.contexts.slice(0, Number(get("k").value));
+      get("context-status").textContent = paragraphs.length ? "" : "Сохранённая выдача для этого вопроса отсутствует.";
+      if (!paragraphs.length) return;
+      target.append(node("p", "Вопрос · " + data.question), node("p", "Эталонный ответ (" + data.status + ") · " + data.reference));
+      paragraphs.forEach((text, i) => {
+        const card = node("article");
+        card.append(node("strong", "Чанк " + (i + 1)), node("p", text));
+        target.append(card);
+      });
+    } catch (e) {
+      if (sequence === contextRequest) get("context-status").textContent = e.message;
+    }
+  }
+  get("context-question").onchange = showContext;
+  let datasetRequest = 0;
+  async function loadRagasDataset() {
+    const requestId = ++datasetRequest;
+    ++contextRequest;
+    questions = [];
+    get("results").replaceChildren();
+    get("context-items").replaceChildren();
+    get("context-question").replaceChildren();
+    get("context-status").textContent = "";
+    get("status").textContent = "Загрузка набора…";
+    get("run").disabled = true;
+    get("status").textContent = "";
+    try {
+      const response = await fetch("/api/ragas-retriever?dataset=" + get("dataset").value);
+      const data = await response.json();
+      if (requestId !== datasetRequest) return;
+      if (!response.ok) throw new Error(data.error || "Не удалось загрузить набор");
+      questions = data;
+      get("context-question").replaceChildren(...questions.map(q => new Option(q.id + " · " + q.question, q.id)));
+      get("status").textContent = "";
+      showContext();
+      refresh();
+    } catch (e) { if (requestId === datasetRequest) get("status").textContent = e.message; }
+  }
+  get("view").onclick = () => { changeView("ragas"); if (!questions.length) loadRagasDataset(); };
+  get("dataset").onchange = loadRagasDataset;
+  get("preprocessing").onchange = () => {
+    get("results").replaceChildren();
+    get("status").textContent = "";
+    showContext();
+  };
+  for (const id of ["online","metrics"]) get(id).onchange = refresh;
+  get("k").onchange = () => { refresh(); showContext(); };
+  get("stop").onclick = () => { stopped = true; get("status").textContent = "Остановка после текущего вопроса…"; };
+  get("run").onclick = async () => {
+    const selected = chosen(), online = get("online").checked;
+    const columns = selected.flatMap(metric => [5, 10].map(k => ({metric, k})));
+    const batch = questions;
+    const table = node("table"), head = node("tr"), body = node("tbody");
+    for (const name of ["Вопрос", ...columns.map(x => titles[x.metric] + "@" + x.k)]) head.append(node("th", name));
+    table.append(head, body); get("results").replaceChildren(table);
+    const values = Object.fromEntries(columns.map(x => [x.metric + "@" + x.k, []]));
+    busy = true; stopped = false; get("stop").disabled = false;
+    for (const id of ["dataset","preprocessing","k","online","metrics"]) get(id).disabled = true;
+    refresh();
+    try {
+      for (const [index, q] of batch.entries()) {
+        if (stopped) break;
+        get("status").textContent = q.id + " · " + (index+1) + " / " + batch.length;
+        const row = node("tr"); row.append(node("td",q.id));
+        const scores = {};
+        for (const k of [5, 10]) {
+          if (stopped) break;
+          get("status").textContent = q.id + " · Top-" + k + " · " + (index+1) + " / " + batch.length;
+          const response = await fetch("/api/ragas-retriever", {method:"POST",headers:{"Content-Type":"application/json"},
+            body:JSON.stringify({id:q.id,k,metrics:selected,online,dataset:get("dataset").value,preprocessing:get("preprocessing").value})});
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "Ошибка запроса");
+          if (data.error) throw new Error(q.id + " · " + data.error);
+          scores[k] = data.scores;
+        }
+        for (const {metric, k} of columns) {
+          const v = scores[k]?.[metric];
+          row.append(node("td",Number.isFinite(v) ? v.toFixed(3) : "—"));
+          if (Number.isFinite(v)) values[metric + "@" + k].push(v);
+        }
+        body.append(row);
+      }
+      const row = node("tr"); row.append(node("td","Среднее"));
+      for (const {metric, k} of columns) {
+        const v = values[metric + "@" + k];
+        row.append(node("td",v.length ? (v.reduce((a,b)=>a+b,0)/v.length).toFixed(3)+" · n="+v.length : "—"));
+      }
+      body.prepend(row);
+      get("status").textContent = stopped ? "Остановлено" : "Готово. Прочерк означает отсутствие оценки в кеше.";
+    } catch (e) { get("status").textContent = e.message; }
+    finally {
+      busy = false; get("stop").disabled = true;
+      for (const id of ["dataset","preprocessing","k","online","metrics"]) get(id).disabled = false;
+      get("online").checked = false; refresh();
+    }
+  };
 }

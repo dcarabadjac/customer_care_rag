@@ -5,6 +5,8 @@ import errno
 import json
 import logging
 import os
+from contextlib import ExitStack
+from tempfile import TemporaryDirectory
 from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -89,13 +91,15 @@ def main():
     parser.add_argument("--embedding-model", choices=MODELS, default=DEFAULT_MODEL)
     parser.add_argument("--aws-region", help="AWS region for Amazon Bedrock")
     parser.add_argument("--chat-model", default=os.getenv("OPENAI_CHAT_MODEL", "gpt-4.1-mini"))
+    parser.add_argument("--decompose", action="store_true",
+                        help="Use LLM splitting, Stanza hybrid search and local BGE per intent")
     args = parser.parse_args()
     if not args.collection:
         parser.error("set QDRANT_COLLECTION or pass --collection")
     if not os.getenv("OPENAI_API_KEY"):
         parser.error("set OPENAI_API_KEY in the environment or in .env")
 
-    embeddings = create_embeddings(
+    embeddings = None if args.decompose else create_embeddings(
         args.embedding_model, aws_region=args.aws_region,
         openai_options={"request_timeout": 30, "max_retries": 0},
     )
@@ -110,14 +114,19 @@ def main():
             chat_model=chat_model,
         )
 
-    try:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), create_handler(answer))
-    except OSError as exc:
-        if exc.errno != errno.EADDRINUSE:
-            raise
-        parser.exit(1, f"Порт {args.port} уже занят. Укажите другой через --port или остановите запущенный сервер.\n")
+    with ExitStack() as stack:
+        if args.decompose:
+            from .decomposed import make_answer
+            directory = stack.enter_context(TemporaryDirectory())
+            answer = make_answer(args, chat_model, directory)
+        try:
+            server = ThreadingHTTPServer(("127.0.0.1", args.port), create_handler(answer))
+        except OSError as exc:
+            if exc.errno != errno.EADDRINUSE:
+                raise
+            parser.exit(1, f"Порт {args.port} уже занят. Укажите другой через --port или остановите запущенный сервер.\n")
 
-    with server:
+        stack.enter_context(server)
         print(f"Customer Care RAG: http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()

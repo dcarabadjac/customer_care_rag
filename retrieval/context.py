@@ -44,3 +44,27 @@ def build_context(hits: Sequence[SearchHit], *, max_chars: int) -> BuiltContext:
     return BuiltContext(text='\n\n'.join(all_text), sources=tuple(context_source_list))
 
 
+
+def grouped_context(parts, rankings, *, max_chars=8000):
+    """Group passages by intent, sharing citation labels across branches."""
+    sections, sources, labels = [], [], {}
+    for part, hits in zip(parts, rankings, strict=True):
+        lines = [f"Subquestion {len(sections) + 1}: {part['question']}"]
+        remaining = max_chars
+        for hit in hits[:5]:
+            chunk = hit["chunk"]
+            cid = chunk["id"]
+            if cid in labels:
+                lines.append(f"See {labels[cid]}")
+                continue
+            label = f"[{len(sources) + 1}]"
+            passage = f"{label} {chunk['embedding_text']}"
+            if len(passage) + 1 > remaining:
+                continue
+            remaining -= len(passage) + 1
+            lines.append(passage)
+            labels[cid] = label
+            meta = chunk["metadata"]
+            sources.append(ContextSource(label, cid, meta["source"], tuple(meta["pages"])))
+        sections.append("\n".join(lines))
+    return BuiltContext("\n\n".join(sections) if sources else "", tuple(sources))

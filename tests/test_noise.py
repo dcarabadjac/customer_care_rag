@@ -82,3 +82,17 @@ class NoiseTests(TestCase):
                 self.assertRegex(row["noisy"], "[а-я]")
                 protected = r"\d+|\b[A-Z]{2,}\b"
                 self.assertEqual(re.findall(protected, row["clean"]), re.findall(protected, row["noisy"]))
+
+    def test_script_variants_share_source_without_overwriting_results(self):
+        cases = {str(i): dict(question=f"Cum pot bloca cardul {i}?", language="ro",
+                              kind="text", evidence=["one"]) for i in range(120)}
+        rows = dataset(cases)
+        extra = [r for r in rows.values() if "source_id" in r]
+        self.assertEqual(len({r["source_id"] for r in extra}), 100)
+        for label in ("RO Cyrillic", "RO Mixed Script"):
+            self.assertEqual(sum(r["noise"] == label for r in extra), 50)
+        source, alias = extra[0]["source_id"], extra[0]["id"]
+        with patch("retriever_eval.noise._evaluate_sources") as run:
+            run.side_effect = lambda cases, batch, *args, **kwargs: {source: batch[source]["noisy"]}
+            result = evaluate(cases, rows, [source, alias], "noisy", None, None, None, None)
+        self.assertEqual(result, {k: rows[k]["noisy"] for k in (source, alias)})
