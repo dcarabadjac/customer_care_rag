@@ -120,8 +120,10 @@ python -m web_chat --collection chunks_openai_3_small
 
 Для Amazon Titan Text Embeddings V2 настройте авторизацию AWS с разрешением
 `bedrock:InvokeModel`. Можно использовать `AWS_PROFILE` или стандартные
-переменные AWS. Регион задаётся через профиль, `AWS_REGION`,
-`AWS_DEFAULT_REGION` или аргумент `--aws-region`.
+переменные AWS. Для эмбеддингов по умолчанию используется регион Стокгольм
+(`eu-north-1`); его можно изменить аргументом `--aws-region`. Экспериментальный
+Cohere reranker использует Франкфурт (`eu-central-1`) по умолчанию. Локальному
+BGE reranker регион AWS не нужен.
 
 Создайте коллекцию с векторами Titan для стратегии `paragraph`:
 

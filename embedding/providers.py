@@ -2,13 +2,13 @@
 
 from dataclasses import dataclass
 import json
-import os
 
 
 DEFAULT_MODEL = "text-embedding-3-small"
 TITAN_MODEL = "amazon.titan-embed-text-v2:0"
 COHERE_MODEL = "eu.cohere.embed-v4:0"
 COHERE_BATCH_LIMIT = 96
+DEFAULT_AWS_REGION = "eu-north-1"
 
 
 @dataclass(frozen=True)
@@ -119,7 +119,7 @@ def create_embeddings(model_id, *, dimensions=None, aws_region=None, openai_opti
 
     client = boto3.Session().client(
         "bedrock-runtime",
-        region_name=aws_region or os.getenv("AWS_REGION"),
+        region_name=aws_region or DEFAULT_AWS_REGION,
         config=Config(connect_timeout=5, read_timeout=30, retries={"mode": "standard", "total_max_attempts": 3}),
     )
     if model_id == COHERE_MODEL:
