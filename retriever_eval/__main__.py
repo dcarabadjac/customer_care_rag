@@ -16,8 +16,8 @@ from types import SimpleNamespace
 import unicodedata
 from urllib.parse import parse_qs, urlsplit
 
-from embedding.providers import COHERE_MODEL, MODELS, TITAN_MODEL, create_embeddings
-from retrieval.reranker import LocalReranker, RerankError
+from embedding.providers import COHERE_MODEL, LOCAL_E5_MODEL, MODELS, TITAN_MODEL, create_embeddings
+from retrieval.reranker import AmazonReranker, CohereReranker, LocalReranker, QwenReranker, LlmReranker, RerankError
 from .database import DEFAULT_DB, QuestionDB
 from .statistics import StatisticsCache
 from .noise import BASE_MODES, NOISE_MODES, VARIANTS, dataset, evaluate
@@ -44,6 +44,8 @@ COLLECTION_STEMS = {
     "section": "chunks_section_cross_page",
     "section_with_parent": "chunks_section_with_parent",
     "sliding_window": "chunks_sliding_window",
+    "semantic": "chunks_semantic",
+    "semantic_080": "chunks_semantic_080",
 }
 STRATEGIES = tuple(COLLECTION_STEMS)
 PRIMARY_LIMIT = 5
@@ -51,11 +53,11 @@ LIMIT = 10
 
 
 def lemmas(database, question_id, text):
-    from vector_store.stanza_romanian import stanza_lemma_text
+    from vector_store.stanza_romanian import stanza_cache_version, stanza_lemma_text
 
     if database is None:
         return stanza_lemma_text(text)
-    version = os.getenv("STANZA_CACHE_VERSION", "ro-v1")
+    version = stanza_cache_version()
     return database.process(question_id, "stanza", text, version, stanza_lemma_text)
 
 
@@ -214,7 +216,8 @@ class Search:
             return self._client
 
     def __call__(self, question, strategy, method, *, rrf_values=None, rrf_k=DEFAULT_RRF_K,
-                 expansion_result=None, question_id=None, limit=LIMIT, bm25_preprocessing="current"):
+                 expansion_result=None, question_id=None, limit=LIMIT, bm25_preprocessing="current", trace=None,
+                 vector_question=None):
         if method not in METHODS:
             raise ValueError("Unknown search method")
         from qdrant_client import QdrantClient
@@ -230,7 +233,9 @@ class Search:
                 raise MissingCollection(collection)
             store = QdrantVectorStore(client, collection)
             model = self
-            if self.database:
+            if vector_question is not None:
+                model = SimpleNamespace(embed_query=lambda _: self.embed_query(vector_question, question_id=question_id))
+            elif self.database:
                 model = SimpleNamespace(embed_query=partial(self.embed_query, question_id=question_id))
             keyword_search = store.search_keywords
             if method in STANZA_METHODS:
@@ -242,6 +247,8 @@ class Search:
                     expanded, normalized = self.prepare(question_id, question, method)
                 else:
                     raise ValueError("Неизвестная обработка BM25")
+                if trace is not None:
+                    trace["query_processing"] = {"expanded": expanded, "normalized": normalized}
                 if expansion_result is not None:
                     expansion_result["expanded_question"] = expanded
                     expansion_result["normalized_question"] = normalized
@@ -257,12 +264,26 @@ class Search:
                 }
             if method in LEXICAL_METHODS:
                 chunks = keyword_search(question, limit=limit)
-                return [{"chunk": asdict(chunk), "score": None} for chunk in chunks]
+                result = [{"chunk": asdict(chunk), "score": None} for chunk in chunks]
+                if trace is not None:
+                    trace["bm25"] = result
+                return result
             if method == "semantic":
                 hits = store.search(model.embed_query(question), limit=limit)
+                if trace is not None:
+                    trace["semantic"] = [asdict(hit) for hit in hits]
             else:
-                hits = hybrid_search(question, model, store, keyword_search, limit=limit, rrf_k=rrf_k,
-                                     candidate_limit=max(20, limit))
+                if trace is None:
+                    hits = hybrid_search(question, model, store, keyword_search, limit=limit, rrf_k=rrf_k,
+                                         candidate_limit=max(20, limit))
+                else:
+                    semantic_hits = store.search(model.embed_query(question), limit=max(20, limit))
+                    keyword_chunks = keyword_search(question, limit=max(20, limit))
+                    trace["semantic"] = [asdict(hit) for hit in semantic_hits]
+                    trace["bm25"] = [{"chunk": asdict(chunk), "score": None} for chunk in keyword_chunks]
+                    hits = fuse_rrf([hit.chunk for hit in semantic_hits], keyword_chunks,
+                                    limit=limit, rrf_k=rrf_k)
+                    trace["rrf"] = [asdict(hit) for hit in hits]
             return [asdict(hit) for hit in hits]
         except MissingStanzaIndex as exc:
             raise StanzaIndexUnavailable(collection) from exc
@@ -270,8 +291,27 @@ class Search:
             client.close()
 
 
+def dataset_path(path, prefix):
+    """Remove a dataset prefix while retaining a valid root path and query."""
+    remainder = path[len(prefix):]
+    return remainder if remainder.startswith('/') else '/' + remainder
+
+
 def create_handler(cases, collections, searches, default_model, database=None, *, has_employee=False):
+    supported_strategies = {s for s in STRATEGIES if all(s in c["expected_chunks"] for c in cases.values())}
+    collections = {model: {size: {s: name for s, name in names.items() if s in supported_strategies}
+                           for size, names in variants.items()}
+                   for model, variants in collections.items()}
+    collections = {model: variants for model, variants in collections.items()
+                   if any(variants.values())}
+    searches = {model: {size: Search(searches[model][size].qdrant_url, names, model,
+                                     searches[model][size].aws_region, dimensions=size, database=database)
+                        for size, names in variants.items()}
+                for model, variants in collections.items()}
+    if default_model not in collections:
+        default_model = next(iter(collections))
     multi_cases = multi_search = multi_reranker = None
+    ragas_sets = {}
     if has_employee:
         multi_db = QuestionDB(Path("data/multi_evidence_pilot.sqlite3"))
         multi_cases = multi_db.load(Path("eval/multi_evidence/pilot.jsonl"))
@@ -280,8 +320,18 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                               COHERE_MODEL, aws_region=searches[COHERE_MODEL][1536].aws_region,
                               dimensions=1536, database=multi_db)
         multi_reranker = LocalReranker(multi_db)
+        ro_db = QuestionDB(Path("data/multi_evidence_pilot_ro.sqlite3"))
+        ro_cases = ro_db.load(Path("eval/multi_evidence/pilot_ro.jsonl"))
+        ro_search = Search(multi_search.qdrant_url, multi_search.collections, COHERE_MODEL,
+                           aws_region=multi_search.aws_region, dimensions=1536, database=ro_db)
+        ragas_sets = {"multi": (multi_cases, multi_search, multi_reranker),
+                      "multi_ro": (ro_cases, ro_search, LocalReranker(ro_db))}
     statistics = StatisticsCache(database, cases) if database else None
     reranker = LocalReranker(database) if database else None
+    cohere_reranker = CohereReranker()
+    amazon_reranker = AmazonReranker()
+    llm_reranker = LlmReranker()
+    qwen_reranker = QwenReranker(database or multi_db) if database or has_employee else None
     model_collections = {model: variants[MODELS[model].dimensions] for model, variants in collections.items()}
     noise_rows = {v: dataset(cases, v) for v in VARIANTS}
     catalog = [
@@ -309,6 +359,25 @@ def create_handler(cases, collections, searches, default_model, database=None, *
             if asset:
                 filename, content_type = asset
                 self.respond((STATIC / filename).read_bytes(), content_type=content_type)
+            elif url.path == "/api/statistics-traces":
+                params = parse_qs(url.query)
+                qid = params.get("id", [""])[0]
+                if not statistics or qid not in cases:
+                    self.respond({"error": "Вопрос не найден."}, 400)
+                    return
+                try:
+                    with database.connect() as db:
+                        settings = params.get("settings", [None])[0]
+                        if settings is None:
+                            rows = db.execute("""SELECT payload, updated_at FROM search_statistics_traces
+                                WHERE question_id=? ORDER BY updated_at DESC""", (qid,)).fetchall()
+                        else:
+                            rows = db.execute("""SELECT payload, updated_at FROM search_statistics_traces
+                                WHERE question_id=? AND settings=?""", (qid, settings)).fetchall()
+                    self.respond({"question_id": qid, "expected_chunks": cases[qid]["expected_chunks"], "traces": [
+                        {"updated_at": updated, **json.loads(payload)} for payload, updated in rows]})
+                except sqlite3.Error:
+                    self.respond({"error": "Не удалось прочитать трассы SQLite."}, 500)
             elif url.path == "/api/noise":
                 variant = parse_qs(url.query).get("variant", ["base"])[0]
                 if variant not in noise_rows:
@@ -319,11 +388,15 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                 from .ragas_quality import saved_contexts
                 params = parse_qs(url.query)
                 try:
+                    requested_dataset = params.get("dataset", ["base"])[0]
+                    selected_cases, selected_search, _ = ragas_sets.get(requested_dataset, (None, None, None))
                     self.respond(saved_contexts(params.get("id", [""])[0],
-                        params.get("dataset", ["base"])[0],
-                        multi_cases if has_employee else None,
-                        multi_search if has_employee else None,
-                        preprocessing=params.get("preprocessing", ["current"])[0],
+                        "multi" if requested_dataset in ragas_sets else requested_dataset,
+                        selected_cases, selected_search,
+                        preprocessing=params.get("preprocessing", ["experimental"])[0],
+                        reranker_name=params.get("reranker", ["bge"])[0],
+                        pipeline=params.get("pipeline", ["standard"])[0],
+                        strategy=params.get("strategy", ["paragraph"])[0],
                         base_search=searches[COHERE_MODEL][1536], base_cases=cases))
                 except ValueError as exc:
                     self.respond({"error": str(exc)}, 400)
@@ -332,7 +405,11 @@ def create_handler(cases, collections, searches, default_model, database=None, *
             elif url.path == "/api/ragas-retriever":
                 from .ragas_quality import list_questions
                 try:
-                    self.respond(list_questions(parse_qs(url.query).get("dataset", ["base"])[0], multi_cases if has_employee else None))
+                    requested_dataset = parse_qs(url.query).get("dataset", ["base"])[0]
+                    selected_cases = ragas_sets.get(requested_dataset, (None, None, None))[0]
+                    self.respond(list_questions("multi" if requested_dataset in ragas_sets else requested_dataset, selected_cases))
+                except ValueError as exc:
+                    self.respond({"error": str(exc)}, 400)
                 except (sqlite3.Error, OSError):
                     self.respond({"error": "Снимок выдачи не найден."}, 503)
             elif url.path == "/api/cases":
@@ -341,6 +418,7 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                     "rrf_values": DEFAULT_RRF_VALUES,
                     "default_rrf_k": DEFAULT_RRF_K,
                     "collections": model_collections[default_model],
+                    "strategies": sorted(supported_strategies),
                     "model_collections": model_collections,
                     "dimension_collections": collections,
                     "default_dimensions": {model: MODELS[model].dimensions for model in collections},
@@ -392,24 +470,39 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                 request = json.loads(self.rfile.read(length))
                 if self.path == "/api/ragas-retriever":
                     from .ragas_quality import evaluate
+                    reranker_name = request.get("reranker", "bge")
+                    requested_dataset = request.get("dataset", "base")
+                    selected_cases, selected_search, selected_ranker = ragas_sets.get(requested_dataset, (None, None, None))
                     self.respond(evaluate(request["id"], request["k"], request["metrics"],
                                           online=request.get("online") is True,
-                                          dataset=request.get("dataset", "base"),
-                                          cases=multi_cases if has_employee else None,
-                                          search=multi_search if has_employee else None,
-                                          reranker=multi_reranker if has_employee else None,
-                                          preprocessing=request.get("preprocessing", "current"),
+                                          dataset="multi" if requested_dataset in ragas_sets else requested_dataset,
+                                          cases=selected_cases, search=selected_search,
+                                          reranker={"cohere": cohere_reranker, "amazon": amazon_reranker, "qwen": qwen_reranker, "llm": llm_reranker}.get(reranker_name, selected_ranker),
+                                          preprocessing=request.get("preprocessing", "experimental"),
                                           base_search=searches[COHERE_MODEL][1536],
-                                          base_reranker=reranker, base_cases=cases))
+                                          base_reranker={"cohere": cohere_reranker, "amazon": amazon_reranker, "qwen": qwen_reranker, "llm": llm_reranker}.get(reranker_name, reranker),
+                                          base_cases=cases, reranker_name=reranker_name,
+                                          pipeline=request.get("pipeline", "standard"),
+                                          strategy=request.get("strategy", "paragraph")))
                     return
                 if self.path == "/api/generation":
                     from .generation_eval import evaluate_generation
                     key = request["id"]
                     source = request["source"]
-                    if not database or key not in cases or source not in ("gold", "retrieved"):
+                    requested_dataset = request.get("dataset", "multi_ro")
+                    if source == "v2" and requested_dataset != "base":
+                        selected_cases, selected_search, selected_ranker = ragas_sets.get(requested_dataset, (None, None, None))
+                    elif source != "v2" or requested_dataset == "base":
+                        selected_cases, selected_search, selected_ranker = cases, searches[COHERE_MODEL][1536], reranker
+                    else:
                         raise ValueError
-                    result = evaluate_generation(cases[key], source, searches[COHERE_MODEL][1536],
-                                                 reranker, online=request.get("online") is True)
+                    if not database or not selected_cases or key not in selected_cases or source not in ("gold", "retrieved", "v2"):
+                        raise ValueError
+                    result = evaluate_generation(selected_cases[key], source, selected_search,
+                                                 selected_ranker, online=request.get("online") is True,
+                                                 strategy=request.get("strategy", "paragraph"),
+                                                 reranker_name=request.get("reranker", "bge"), k=request.get("k", 10),
+                                                 base_reference=source != "v2" or requested_dataset == "base")
                     self.respond(result)
                     return
                 if self.path in ("/api/route", "/api/noise"):
@@ -443,14 +536,16 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                 if self.path == "/api/unload-reranker":
                     if reranker:
                         reranker.unload()
+                    if qwen_reranker:
+                        qwen_reranker.unload()
                     self.respond({"ok": True})
                     return
                 if self.path == "/api/reload-aws":
                     try:
                         reload_aws(searches)
-                        if multi_search is not None:
-                            with _client_lock:
-                                multi_search._client = None
+                        with _client_lock:
+                            for _, selected_search, _ in ragas_sets.values():
+                                selected_search._client = None
                     except (ValueError, OSError):
                         self.respond({"error": "Проверьте AWS_BEARER_TOKEN_BEDROCK в .env."}, 400)
                         return
@@ -484,6 +579,8 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                 dimensions = request.get("dimensions", MODELS[model].dimensions)
                 if type(dimensions) is not int or dimensions not in searches[model]:
                     raise ValueError
+                if strategy not in collections[model][dimensions]:
+                    raise ValueError("Модель embeddings недоступна для выбранной стратегии")
                 collection = collections[model][dimensions][strategy]
                 rrf_values = None
                 rrf_k = request.get("rrf_k", DEFAULT_RRF_K)
@@ -493,6 +590,21 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                 ):
                     raise ValueError
                 depth = request.get("rerank_candidates", 0)
+                pipeline = request.get("pipeline", "standard")
+                rerank_mode = request.get("rerank_mode", "llm")
+                if rerank_mode not in ("off", "on", "llm", "oracle"):
+                    raise ValueError
+                if pipeline not in ("standard", "decomposed", "agentic", "agentic_hyde"):
+                    raise ValueError
+                if pipeline in ("agentic", "agentic_hyde") and rerank_mode == "oracle":
+                    raise ValueError
+                if pipeline in ("decomposed", "agentic", "agentic_hyde") and (self.path not in ("/api/search", "/api/statistics")
+                        or method not in ("hybrid_stanza_llm", "semantic", "bm25", "bm25_stanza_llm")):
+                    raise ValueError
+                reranker_name = request.get("reranker", "bge")
+                if reranker_name not in ("bge", "cohere", "amazon", "qwen", "llm"):
+                    raise ValueError
+                selected_reranker = {"bge": reranker, "cohere": cohere_reranker, "amazon": amazon_reranker, "qwen": qwen_reranker, "llm": llm_reranker}[reranker_name]
                 if type(depth) is not int or depth not in (0, 10, 20, 30, 50):
                     raise ValueError
                 if depth and (not reranker or self.path == "/api/rrf"):
@@ -502,12 +614,26 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                     cache_key = statistics.key(
                         searches[model][dimensions].qdrant_url, collection, strategy, method, model,
                         dimensions, rrf_k if method in HYBRID_METHODS else None, depth,
+                        reranker_version=selected_reranker.version if selected_reranker else None,
                     )
+                    if pipeline in ("decomposed", "agentic", "agentic_hyde"):
+                        from .ragas_quality import retrieval_config, snapshot_fingerprint
+                        config = retrieval_config(searches[model][dimensions], reranker_name, pipeline, strategy)
+                        version = snapshot_fingerprint("", config, "experimental")
+                        cache_key = json.dumps(dict(json.loads(cache_key), pipeline=pipeline, pipeline_version=version,
+                                                    rerank_mode=rerank_mode), sort_keys=True)
+                        if pipeline in ("agentic", "agentic_hyde"):
+                            from .agentic import _PLAN_PROMPT, _PROMPT
+                            from .router import router_model
+                            from hashlib import sha256
+                            cache_key = json.dumps(dict(json.loads(cache_key), agent_version=sha256(
+                                (_PROMPT + _PLAN_PROMPT + ":rerank20-branch-top5-global-v8").encode()).hexdigest(),
+                                agent_model=router_model()), sort_keys=True)
                 if self.path == "/api/statistics":
                     if not cache_key:
                         raise ValueError
-                    cached, source = statistics.read(cache_key)
-                    self.respond({"results": cached, "source": source})
+                    cached, source = statistics.read(cache_key, require_trace=request.get("require_trace") is True)
+                    self.respond({"results": cached, "source": source, "cache_key": cache_key})
                     return
                 if self.path == "/api/rrf":
                     values = request.get("rrf_values", list(DEFAULT_RRF_VALUES))
@@ -526,17 +652,65 @@ def create_handler(cases, collections, searches, default_model, database=None, *
             try:
                 search = searches[model][dimensions]
                 expansion_result = {}
+                trace = {} if request.get("metrics_only") is True and cache_key else None
                 options = {"expansion_result": expansion_result} if method in STANZA_METHODS else {}
                 options["question_id"] = case["id"]
                 if rrf_values is None:
-                    if depth:
-                        options["limit"] = depth
-                    hits = search(case["question"], strategy, method, rrf_k=rrf_k, **options)
-                    if depth:
-                        hits = reranker.rank(case["question"], hits, LIMIT)
+                    if pipeline in ("decomposed", "agentic", "agentic_hyde"):
+                        from .decomposition import rrf_merge, plan_batch, rank_parts
+                        if pipeline in ("agentic", "agentic_hyde"):
+                            from .agentic import plan_batch as agent_plan
+                            plan = agent_plan(database, {case["id"]: case["question"]})[case["id"]]
+                        else:
+                            plan = plan_batch(database, {case["id"]: case["question"]}, normalize=True,
+                                              cache_only=False, romanian=True)[case["id"]]
+                        branches = [] if trace is not None else None
+                        def search_parts(parts):
+                            start = len(branches) if branches is not None else 0
+                            from .agentic import RERANK_DEPTH
+                            rankings = rank_parts(parts, search, case["id"], selected_reranker,
+                                              RERANK_DEPTH if pipeline in ("agentic", "agentic_hyde") else 10,
+                                              bm25_preprocessing="experimental", strategy=strategy, method=method,
+                                              rerank_mode=rerank_mode,
+                                              candidate_limit=max(depth or 20, RERANK_DEPTH) if pipeline in ("agentic", "agentic_hyde") else depth or 20,
+                                              oracle_kind=case["kind"], rrf_k=rrf_k, traces=branches,
+                                              hyde=pipeline == "agentic_hyde")
+                            if pipeline in ("agentic", "agentic_hyde") and branches is not None:
+                                for branch in branches[start:]:
+                                    branch["attempt"] = "retry" if start else "initial"
+                            return rankings
+                        if pipeline in ("agentic", "agentic_hyde"):
+                            from .agentic import run
+                            agent = run(plan["subqueries"], search_parts, original_question=case["question"])
+                            hits = agent["hits"]
+                        else:
+                            rankings = search_parts(plan["subqueries"])
+                            hits = rrf_merge(rankings, limit=LIMIT, rrf_k=rrf_k)
+                        if trace is not None:
+                            trace.update(plan=plan, branches=branches, final=hits,
+                                         merge=({"method": "balanced", "per_branch": 5} if pipeline in ("agentic", "agentic_hyde")
+                                                else {"method": "rrf", "rrf_k": rrf_k}))
+                            if pipeline in ("agentic", "agentic_hyde"):
+                                trace.update(agent_initial=agent["initial"], agent_final=agent["final"],
+                                             agent_context_status=agent["context_status"],
+                                             agent_coverage=agent["coverage"],
+                                             retried_branches=agent["retried_branches"],
+                                             final_retry_branches=agent["final_retry_branches"],
+                                             query_history=agent["query_history"])
+                    else:
+                        if depth:
+                            options["limit"] = depth
+                        if trace is not None:
+                            options["trace"] = trace
+                        hits = search(case["question"], strategy, method, rrf_k=rrf_k, **options)
+                        if depth:
+                            hits = selected_reranker.rank(case["question"], hits, LIMIT)
+                        if trace is not None:
+                            trace["final"] = hits
+                            trace["reranker_applied"] = bool(depth)
                 else:
                     sweeps = search(case["question"], strategy, method, rrf_values=rrf_values, **options)
-            except (QueryExpansionError, RerankError) as exc:
+            except (RouterError, QueryExpansionError, RerankError) as exc:
                 self.respond({"error": str(exc)}, 502)
                 return
             except MissingCollection:
@@ -566,11 +740,13 @@ def create_handler(cases, collections, searches, default_model, database=None, *
             if request.get("metrics_only") is True:
                 if cache_key:
                     try:
-                        statistics.save(cache_key, case["id"], metrics)
+                        trace.update(question_id=case["id"], question=case["question"],
+                                     settings=json.loads(cache_key), metrics=metrics)
+                        statistics.save(cache_key, case["id"], metrics, trace)
                     except sqlite3.Error:
                         self.respond({"error": "Не удалось сохранить статистику в SQLite."}, 500)
                         return
-                self.respond({"metrics": metrics})
+                self.respond({"metrics": metrics, "cache_key": cache_key})
                 return
             if method in STANZA_METHODS:
                 from vector_store.stanza_romanian import stanza_lemma_text
@@ -586,6 +762,12 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                 "embedding_model": model,
                 "dimensions": dimensions,
                 "collection": collection,
+                **({"agent": {"initial": agent["initial"], "final": agent["final"],
+                               "context_status": agent["context_status"],
+                               "coverage": agent["coverage"], "coverage_history": agent["coverage_history"],
+                               "retried_branches": agent["retried_branches"],
+                               "final_retry_branches": agent["final_retry_branches"],
+                               "query_history": agent["query_history"]}} if pipeline in ("agentic", "agentic_hyde") else {}),
                 **expansion_result,
                 **({"rrf_k": rrf_k} if method in HYBRID_METHODS else {}),
             })
@@ -633,10 +815,18 @@ def main():
     ]
     if not available_strategies:
         cli.error("В эталоне нет стратегии с разметкой для всех вопросов.")
+    if "semantic" not in available_strategies:
+        available_strategies.append("semantic")
     collections = {}
     for model, settings in MODELS.items():
         default_collections = {}
         for strategy in available_strategies:
+            # Semantic chunking uses a local model only to find chunk boundaries.
+            # Retrieval embeddings can still use any configured embedding model.
+            if model == LOCAL_E5_MODEL and strategy != "semantic":
+                continue
+            if strategy == "semantic_080" and model != COHERE_MODEL:
+                continue
             stem = COLLECTION_STEMS[strategy]
             default_override = getattr(args, f"{strategy}_collection") if model == args.embedding_model else None
             model_override = getattr(args, f"{strategy}_{settings.option_suffix}_collection")
@@ -645,6 +835,7 @@ def main():
         for size in settings.alternate_dimensions:
             collections[model][size] = {
                 strategy: f"{name}_d{size}" for strategy, name in default_collections.items()
+                if strategy != "semantic_080"
             }
     def make_searches(db):
         return {
@@ -706,12 +897,19 @@ def main():
         multi_cases = multi_db.load()
         multi = create_handler(multi_cases, collections, make_searches(multi_db),
                                args.embedding_model, multi_db)
+        multi_ro_db = QuestionDB(Path("data/multi_evidence_pilot_ro.sqlite3"))
+        multi_ro_cases = multi_ro_db.load(Path("eval/multi_evidence/pilot_ro.jsonl"))
+        multi_ro = create_handler(multi_ro_cases, collections, make_searches(multi_ro_db),
+                                  args.embedding_model, multi_ro_db)
 
         class DatasetHandler(handler):
             def dispatch_dataset(self, method):
                 path = urlsplit(self.path).path
+                if path == "/multi_ro" or path.startswith("/multi_ro/"):
+                    self.path = dataset_path(self.path, "/multi_ro")
+                    return getattr(multi_ro, method)(self)
                 if path == "/multi" or path.startswith("/multi/"):
-                    self.path = self.path[len("/multi"):] or "/"
+                    self.path = dataset_path(self.path, "/multi")
                     return getattr(multi, method)(self)
                 if path == "/employee" or path.startswith("/employee/"):
                     self.path = self.path[len("/employee"):]

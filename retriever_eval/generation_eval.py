@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 import math
 import os
+import sqlite3
 from threading import Lock
 from types import SimpleNamespace
 
@@ -12,6 +13,21 @@ from .router import route_batch
 
 LOCK = Lock()
 EMBEDDING = "text-embedding-3-small"
+GENERATION_MODEL = "gpt-6-luna"
+
+
+def reference_for(case, *, base=False):
+    reference = case.get("reference")
+    if isinstance(reference, str) and reference.strip():
+        return reference
+    if base:
+        from .ragas_quality import DB
+        if DB.is_file():
+            with sqlite3.connect(f"file:{DB}?mode=ro", uri=True) as conn:
+                row = conn.execute("SELECT reference FROM quality_labels WHERE id=?", (case["id"],)).fetchone()
+            if row and isinstance(row[0], str) and row[0].strip():
+                return row[0]
+    return None
 
 
 def context_for(case, source, search, reranker):
@@ -35,21 +51,90 @@ def context_for(case, source, search, reranker):
     return context, passages, route
 
 
-def generate(question, context, model):
+def v2_context(case, search, strategy, reranker_name, k=10):
+    """Use the exact saved RAGAS retrieval snapshot, without paid search calls."""
+    from .ragas_quality import retrieval_config, snapshot_fingerprint, _trace_hits
+    config = retrieval_config(search, reranker_name, "decomposed", strategy)
+    fingerprint = snapshot_fingerprint(case["question"], config, "experimental")
+    with search.database.connect() as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {"ragas_retrieval_snapshots", "ragas_retrieval_traces"} <= tables:
+            raise ValueError("Нет сохранённой выдачи pipeline v2 для выбранных настроек.")
+        row = conn.execute("""SELECT s.payload, t.payload FROM ragas_retrieval_snapshots s
+            JOIN ragas_retrieval_traces t ON t.question_id=s.question_id AND t.fingerprint=s.fingerprint
+            WHERE s.question_id=? AND s.fingerprint=? ORDER BY t.id DESC LIMIT 1""",
+            (case["id"], fingerprint)).fetchone()
+    if not row:
+        raise ValueError("Нет сохранённой выдачи pipeline v2 для выбранных настроек.")
+    contexts, trace = map(json.loads, row)
+    hits = _trace_hits(trace, contexts)
+    if hits is None:
+        raise ValueError("Сохранённая выдача не совпадает с историей поиска pipeline v2.")
+    chunks = [SimpleNamespace(**hit["chunk"]) for hit in hits[:k]]
+    context = build_context([SimpleNamespace(chunk=c) for c in chunks], max_chars=8000)
+    texts = {c.id: c.embedding_text for c in chunks}
+    passages = [dict(label=s.label, id=s.chunk_id, source=s.source, pages=list(s.pages),
+                     text=texts[s.chunk_id]) for s in context.sources]
+    if not passages:
+        raise ValueError("Нет чанков, помещающихся в контекст генерации.")
+    return context, passages, fingerprint
+
+
+def generate(question, context, model, aws_region=None):
     from generation import generate_answer
-    from langchain_openai import ChatOpenAI
-    return generate_answer(question, context, ChatOpenAI(model=model, timeout=60, max_retries=1)).text
+    if not model.startswith(("anthropic.", "eu.anthropic.", "us.anthropic.", "global.anthropic.")):
+        from langchain_openai import ChatOpenAI
+        return generate_answer(question, context, ChatOpenAI(model=model, timeout=60, max_retries=1)).text
+    import boto3
+    from botocore.config import Config
+    from embedding.providers import DEFAULT_AWS_REGION, invoke_bedrock
+    from langchain_core.runnables import RunnableLambda
+
+    client = boto3.Session().client("bedrock-runtime", region_name=aws_region or DEFAULT_AWS_REGION,
+                                    config=Config(connect_timeout=5, read_timeout=120, retries={"mode": "standard", "total_max_attempts": 3}))
+
+    def invoke(prompt):
+        messages = prompt.to_messages()
+        response = invoke_bedrock(client, model, {
+            "anthropic_version": "bedrock-2023-05-31", "max_tokens": 2048,
+            "system": messages[0].content,
+            "messages": [{"role": "user", "content": messages[1].content}],
+        })
+        if response.get("stop_reason") == "max_tokens":
+            raise ValueError("Ответ Claude обрезан по лимиту токенов.")
+        text = "".join(part.get("text", "") for part in response.get("content", []) if part.get("type") == "text")
+        if not text.strip():
+            raise ValueError("Claude вернул пустой ответ.")
+        return text
+
+    return generate_answer(question, context, RunnableLambda(invoke)).text
 
 
-def evaluate_generation(case, source, search, reranker, *, online=False):
-    if source not in ("gold", "retrieved"):
+def evaluate_generation(case, source, search, reranker, *, online=False, strategy="paragraph", reranker_name="bge", k=10, base_reference=False):
+    if source not in ("gold", "retrieved", "v2"):
         raise ValueError("Invalid context source")
-    model = os.getenv("OPENAI_CHAT_MODEL") or "gpt-4.1-mini"
+    model = os.getenv("GENERATION_OPENAI_MODEL") or GENERATION_MODEL
+    aws_region = getattr(search, "aws_region", None)
+    if not isinstance(aws_region, str) or not aws_region:
+        aws_region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
     judge = os.getenv("RAGAS_JUDGE_MODEL") or "gpt-6-luna"
+    reference = reference_for(case, base=base_reference)
+    reference_hash = sha256(reference.encode()).hexdigest() if reference else None
+    v2 = None
+    if source == "v2":
+        from .ragas_quality import CHUNK_STRATEGIES
+        if strategy not in CHUNK_STRATEGIES or reranker_name not in ("bge", "cohere") or type(k) is not int or k not in (5, 10):
+            raise ValueError("Некорректные настройки ретривера")
+        try:
+            v2 = v2_context(case, search, strategy, reranker_name, k)
+        except ValueError as exc:
+            return dict(model=model, judge=judge, scores={}, error=str(exc))
     signature = [1, source, case["question"], model, judge, EMBEDDING, "ragas-0.4.4",
                  case["expected_chunks"]["paragraph"] if source == "gold" else
-                 [search.collections["paragraph"], search.embedding_model, search.dimensions,
-                  search.qdrant_url, os.getenv("OPENAI_ROUTER_MODEL")]]
+                 ([strategy, reranker_name, v2[2], v2[1], f"top{k}-max8000-v1"] if source == "v2" else
+                  [search.collections["paragraph"], search.embedding_model, search.dimensions,
+                   search.qdrant_url, os.getenv("OPENAI_ROUTER_MODEL")])]
+    signature.append(aws_region or "eu-north-1")
     fingerprint = sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
     db = search.database
     key = (case["id"], fingerprint)
@@ -66,33 +151,40 @@ def evaluate_generation(case, source, search, reranker, *, online=False):
                 PRIMARY KEY(question_id, fingerprint))""")
             row = conn.execute("SELECT result FROM generation_eval WHERE question_id=? AND fingerprint=?", key).fetchone()
         result = json.loads(row[0]) if row else dict(model=model, judge=judge, scores={})
-        if not online or len(result["scores"]) == 2:
+        if result.get("factual_reference_hash") != reference_hash or not reference:
+            result["scores"].pop("factual_correctness", None)
+            result.pop("factual_reference_hash", None)
+        required = {"faithfulness", "relevancy"} | ({"factual_correctness"} if reference else set())
+        if not online or required <= result["scores"].keys():
             if not row and source == "gold":
                 result["passages"] = context_for(case, source, search, reranker)[1]
+            if not row and source == "v2":
+                result["passages"] = v2[1]
             return result
         stage = "Подготовка RAGAS"
         try:
             if not os.getenv("OPENAI_API_KEY"):
                 return dict(result, error="Не задан OPENAI_API_KEY.")
             os.environ["RAGAS_DO_NOT_TRACK"] = "true"
-            from ragas.metrics.collections import Faithfulness, AnswerRelevancy
+            from ragas.metrics.collections import Faithfulness, AnswerRelevancy, FactualCorrectness
             if "answer" not in result:
                 stage = "Получение контекста"
-                context, passages, route = context_for(case, source, search, reranker)
+                context, passages, route = (v2[0], v2[1], "pipeline v2") if source == "v2" else context_for(case, source, search, reranker)
                 result.update(passages=passages, route=route)
                 if not passages:
                     return dict(result, error="Нет чанков для генерации.")
                 stage = "Генерация ответа"
-                result["answer"] = generate(case["question"], context, model)
+                result["answer"] = generate(case["question"], context, model, aws_region)
                 save()
             stage = "Оценка RAGAS"
-            asyncio.run(score(case["question"], result, save, Faithfulness, AnswerRelevancy))
+            asyncio.run(score(case["question"], result, save, Faithfulness, AnswerRelevancy,
+                              FactualCorrectness, reference, reference_hash))
         except Exception as exc:
             return dict(result, error=f"{stage} — {type(exc).__name__}. Проверьте настройки и доступность моделей.")
         return result
 
 
-async def score(question, result, save, faithfulness, relevancy):
+async def score(question, result, save, faithfulness, relevancy, factual_correctness, reference, reference_hash):
     from openai import AsyncOpenAI
     from ragas.embeddings.openai_provider import OpenAIEmbeddings
     from ragas.llms import llm_factory
@@ -111,4 +203,10 @@ async def score(question, result, save, faithfulness, relevancy):
             output = await metric.ascore(user_input=question, response=result["answer"], **extra)
             value = float(output.value)
             result["scores"][name] = value if math.isfinite(value) else None
+            save()
+        if reference and "factual_correctness" not in result["scores"]:
+            output = await factual_correctness(llm=llm, mode="f1").ascore(response=result["answer"], reference=reference)
+            value = float(output.value)
+            result["scores"]["factual_correctness"] = value if math.isfinite(value) else None
+            result["factual_reference_hash"] = reference_hash
             save()

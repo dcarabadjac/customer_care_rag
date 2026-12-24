@@ -10,9 +10,11 @@ const methods = {
   bm25: "BM25",
   bm25_stanza_llm: "BM25 · Stanza + LLM",
 };
+const strategyLabels = {semantic: "Semantic 0.78", semantic_080: "Semantic 0.8 + заголовок"};
 const hybridMethods = ["hybrid_stanza_llm"];
 const expandedMethods = ["bm25_stanza_llm", "hybrid_stanza_llm"];
 const kinds = { text: "Текст", tariff: "Тариф", table: "Таблица" };
+const agenticModes = ["agentic", "agentic_hyde"];
 const number = new Intl.NumberFormat("ru", { maximumFractionDigits: 3 });
 const percent = new Intl.NumberFormat("ru", { style: "percent", maximumFractionDigits: 1 });
 
@@ -24,7 +26,8 @@ function node(tag, text, className) {
 }
 
 const employeeView = location.pathname.startsWith("/employee");
-const multiView = location.pathname === "/multi" || location.pathname.startsWith("/multi/");
+const multiRoView = location.pathname === "/multi_ro" || location.pathname.startsWith("/multi_ro/");
+const multiView = multiRoView || location.pathname === "/multi" || location.pathname.startsWith("/multi/");
 if (multiView) {
   document.querySelector(".intro p").textContent = "50 пилотных вопросов с несколькими необходимыми фрагментами. Эталонные ответы требуют проверки.";
   elements["noise-view"].hidden = true;
@@ -36,7 +39,7 @@ if (employeeView) {
 }
 async function request(url, options) {
   if (employeeView) url = "/employee" + url;
-  else if (multiView) url = "/multi" + url;
+  else if (multiView) url = (multiRoView ? "/multi_ro" : "/multi") + url;
   const response = await fetch(url, options);
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "Ошибка запроса.");
@@ -70,19 +73,43 @@ function filtered() {
   );
 }
 
+let collectionSupport = null;
+function syncStrategyAvailability() {
+  if (!collectionSupport) return;
+  const models = state.view === "statistics"
+    ? Array.from(elements["compare-models"].querySelectorAll("input:checked"), box => JSON.parse(box.value))
+    : [{model: elements["embedding-model"].value, dimensions: Number(elements.dimensions.value)}];
+  const boxes = Array.from(elements.strategies.querySelectorAll("input"));
+  for (const box of boxes) {
+    const available = models.length > 0 && models.every(({model, dimensions}) =>
+      Boolean(collectionSupport[model]?.[dimensions]?.[box.value]));
+    box.disabled = state.running || !available;
+    if (!available) box.checked = false;
+    box.parentElement.title = available ? collectionSupport[models[0].model][models[0].dimensions][box.value]
+      : "Недоступно для выбранной модели embeddings";
+  }
+  if (models.length && !boxes.some(box => box.checked && !box.disabled)) {
+    const first = boxes.find(box => !box.disabled);
+    if (first) first.checked = true;
+  }
+}
+
 function strategies() {
-  return Array.from(elements.strategies.querySelectorAll("input:checked"), input => input.value);
+  return Array.from(elements.strategies.querySelectorAll("input:checked:not(:disabled)"), input => input.value);
 }
 
 function controls() {
+  syncStrategyAvailability();
   const selected = strategies().length > 0;
   const comparing = state.view === "statistics";
   const mode = elements["rerank-mode"];
+  const decomposed = comparing && elements["stats-pipeline"].value !== "standard";
   elements["rerank-settings"].hidden = state.view !== "questions";
   const selectedModes = selectedSearchModes();
-  elements["compare-bge"].hidden = !selectedModes.some(value => value.includes(":"));
-  elements["compare-router-note"].hidden = !selectedModes.some(value => value.endsWith(":llm"));
+  elements["compare-bge"].hidden = !decomposed && !selectedModes.some(value => value.includes(":"));
+  elements["compare-router-note"].hidden = !decomposed && !selectedModes.some(value => value.endsWith(":llm"));
   mode.disabled = elements["unload-reranker"].disabled = state.running;
+  elements.reranker.disabled = state.running;
   elements["rerank-depth"].disabled = state.running || mode.value === "off";
   const plan = comparisonPlan();
   const groupSize = comparisonCases().length;
@@ -91,9 +118,14 @@ function controls() {
   for (const id of ["method", "embedding-model", "dimensions"]) elements[id].closest("label").hidden = comparing;
   elements.comparison.hidden = !comparing;
   for (const box of elements.comparison.querySelectorAll("input, select, button")) box.disabled = state.running;
+  for (const box of elements["compare-extra"].querySelectorAll('input[value$=":oracle"]')) {
+    if (agenticModes.includes(elements["stats-pipeline"].value)) box.checked = false;
+    box.disabled = state.running || agenticModes.includes(elements["stats-pipeline"].value);
+  }
   elements["compare-count"].textContent = plan.length && selected
     ? `Комбинаций: ${plan.length * strategies().length} · Вопросов на каждую: ${groupSize} из ${state.cases.length}. Для новых эмбеддингов возможны платные запросы.`
-    : "Выберите хотя бы один метод, модель и стратегию.";
+    : !selected ? "Выберите стратегию чанкинга в разделе стратегий." : !selectedSearchModes().length
+      ? "Выберите метод поиска." : "Выберите модель и размерность.";
   const rrfInput = elements["question-rrf-k"];
   elements["question-rrf-setting"].hidden = !useRrfK;
   rrfInput.disabled = state.running || !useRrfK || !state.cases.length;
@@ -104,7 +136,7 @@ function controls() {
   elements["rrf-values"].disabled = state.running;
   elements["rrf-language"].disabled = state.running;
   elements.stop.hidden = !state.running;
-  for (const input of elements.strategies.querySelectorAll("input")) input.disabled = state.running;
+
   elements.method.disabled = state.running;
   elements["embedding-model"].disabled = state.running || !state.cases.length;
   elements.dimensions.disabled = state.running || elements.dimensions.options.length < 2;
@@ -244,13 +276,13 @@ function rerankDepth() {
   return elements["rerank-mode"].value === "off" ? 0 : Number(elements["rerank-depth"].value);
 }
 
-for (const id of ["rerank-mode", "rerank-depth"]) {
+for (const id of ["rerank-mode", "rerank-depth", "reranker"]) {
   elements[id].addEventListener("change", () => {
     const mode = elements["rerank-mode"].value;
     elements["rerank-note"].textContent = mode === "llm"
-      ? "LLM Router отключает BGE для прямых запросов по тарифам. Новые вопросы отправляются в OpenAI для платной классификации. Решения сохраняются в SQLite."
+      ? "LLM Router отключает реранкер для прямых запросов по тарифам. Классификация в OpenAI платная. Cohere отправляет текст в Bedrock и тарифицируется."
       : rerankDepth()
-      ? "BGE оценивает исходный вопрос и текст чанка локально. Первый запуск загружает модель в память." : "";
+      ? (elements.reranker.value === "llm" ? "LLM оценивает список чанков через Bedrock; запрос платный." : elements.reranker.value === "qwen" ? "Qwen3 оценивает чанки локально." : elements.reranker.value === "amazon" ? "Amazon отправляет вопрос и чанки в Bedrock; запрос платный." : elements.reranker.value === "cohere" ? "Cohere отправляет вопрос и тексты чанков в Bedrock; запрос платный." : "BGE оценивает вопрос и текст чанка локально.") : "";
     controls();
   });
 }
@@ -262,7 +294,7 @@ async function unloadReranker(event) {
     await request("/api/unload-reranker", {
       method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
     });
-    note.textContent = "BGE выгружен. Оценки сохранены в SQLite.";
+    note.textContent = "Локальные модели выгружены. Оценки сохранены в SQLite.";
   } catch (error) {
     note.textContent = error.message;
   } finally {
@@ -271,9 +303,12 @@ async function unloadReranker(event) {
 }
 for (const id of ["unload-reranker", "compare-unload"]) elements[id].addEventListener("click", unloadReranker);
 
-async function search(id, strategy, method, model, dimensions, signal, rrfK, metricsOnly = false, depth = 0) {
+async function search(id, strategy, method, model, dimensions, signal, rrfK, metricsOnly = false, depth = 0, rerankMode = "llm") {
   const body = JSON.stringify({
     id, strategy, method, embedding_model: model, dimensions, rrf_k: rrfK, metrics_only: metricsOnly, rerank_candidates: depth,
+    reranker: state.view === "statistics" ? elements["compare-reranker"].value : elements.reranker.value,
+    pipeline: state.view === "statistics" ? elements["stats-pipeline"].value : "standard",
+    rerank_mode: rerankMode,
   });
   for (let attempt = 0; ; attempt++) {
     try {
@@ -311,7 +346,7 @@ async function prepareEmbeddings(items, method, model, dimensions, signal) {
 function showResult(result, questionId, method) {
   const group = node("article", null, "result-group");
   group.append(node("h3", result.strategy));
-  if (result.route) group.append(node("p", result.route === "tariff" ? "LLM Router · тариф, без BGE" : "LLM Router · общий вопрос, с BGE", "muted"));
+  if (result.route) group.append(node("p", result.route === "tariff" ? "LLM Router · тариф, без реранкера" : "LLM Router · общий вопрос, с реранкером", "muted"));
   if (result.collection) group.append(node("p", result.collection, "chunk-source"));
   if (result.error) {
     group.append(node("p", result.error, "error"));
@@ -342,7 +377,7 @@ function showResult(result, questionId, method) {
     const item = node("details", null, hit.evidence_ids.length ? "hit" : "");
     const label = hit.evidence_ids.length ? ` · Доказательства ${hit.evidence_ids.join(", ")}` : "";
     const score = hit.rerank_score != null
-      ? ` · BGE ${number.format(hit.rerank_score)} · исходный ранг ${hit.original_rank}`
+      ? ` · Реранкер ${number.format(hit.rerank_score)} · исходный ранг ${hit.original_rank}`
       : hit.score == null ? "" : ` · Score ${number.format(hit.score)}`;
     item.append(node("summary", `№ ${index + 1}${label}${score}`));
     item.append(node("p", `${metadata.source} · стр. ${metadata.pages.join(", ")}`, "chunk-source"));
@@ -415,7 +450,7 @@ function showSummary(totals, processed, target, method, model) {
 function metricsTable(jobs, comparison) {
   const table = node("table");
   const heading = node("tr");
-  const headings = ["Стратегия", "Успешно", "Ошибки", "Hit@5", "Hit@10", "MRR@5"];
+  const headings = ["Стратегия", "Успешно", "Ошибки", "Hit@5", "Complete@5", "Hit@10", "Complete@10", "MRR@5"];
   if (comparison) headings.unshift("Метод", "Модель · размерность");
 
   for (const title of headings) {
@@ -430,7 +465,9 @@ function metricsTable(jobs, comparison) {
     const row = node("tr");
     const metric = (value, format) => stats.ok ? format.format(value / stats.ok) : "—";
     const hit = value => stats.ok ? `${value} / ${stats.ok} (${metric(value, percent)})` : "—";
-    const values = [strategy, stats.ok, stats.errors, hit(stats.hit), hit(stats.hitAt10), metric(stats.rr, number)];
+    const complete10 = stats.completeAt10Known
+      ? `${stats.completeAt10} / ${stats.completeAt10Known} (${percent.format(stats.completeAt10 / stats.completeAt10Known)})` : "—";
+    const values = [strategy, stats.ok, stats.errors, hit(stats.hit), hit(stats.complete), hit(stats.hitAt10), complete10, metric(stats.rr, number)];
     if (comparison) values.unshift(job.title, job.label);
 
     for (const value of values) row.append(node("td", value));
@@ -499,7 +536,7 @@ function routerReport(items, routes) {
   panel.append(node("p", `Оценено ${n} из ${items.length} · Accuracy ${ratio(tp + tn, n)} · Precision по тарифам ${ratio(tp, tp + fp)} · Recall по тарифам ${ratio(tp, tp + fn)} · С BGE ${fn + tn}`, "muted"));
   const wrap = node("div", null, "table-wrap");
   const table = node("table");
-  for (const [i, cells] of [["Эталон", "Тариф · без BGE", "Общий · с BGE"],
+  for (const [i, cells] of [["Эталон", "Тариф · без реранкера", "Общий · с реранкером"],
     ["Тарифы", tp, fn], ["Не тарифы", fp, tn]].entries()) {
     const row = node("tr");
     cells.forEach((value, j) => row.append(node(i && j ? "td" : "th", value)));
@@ -528,7 +565,7 @@ async function run(scope) {
   const rrfK = useRrfK ? input.valueAsNumber : undefined;
   const depth = rerankDepth();
   const useRouter = elements["rerank-mode"].value === "llm";
-  const modelLabel = `${model} (${dimensions})${useRouter ? ` · BGE Top-${depth} · LLM Router` : depth ? ` · BGE top-${depth}` : ""}${useRrfK ? ` · rrf_k = ${rrfK}` : ""}`;
+  const modelLabel = `${model} (${dimensions})${useRouter ? ` · Реранкер Top-${depth} · LLM Router` : depth ? ` · Реранкер top-${depth}` : ""}${useRrfK ? ` · rrf_k = ${rrfK}` : ""}`;
   const totals = emptyTotals(selected);
   state.running = true;
   state.controller = new AbortController();
@@ -810,6 +847,19 @@ async function runRrf() {
 for (const name of ["query", "language", "kind", "scope"]) elements[name].addEventListener("input", showList);
 elements["question-view"].addEventListener("click", () => changeView("questions"));
 elements["statistics-view"].addEventListener("click", () => changeView("statistics"));
+elements["stats-dataset"].value = multiRoView ? "multi_ro" : multiView ? "multi" : "base";
+const requestedPipeline = new URLSearchParams(location.search).get("pipeline");
+if (["standard", "decomposed", ...agenticModes].includes(requestedPipeline)) elements["stats-pipeline"].value = requestedPipeline;
+elements["stats-dataset"].addEventListener("change", () => {
+  const path = {base: "/", multi: "/multi", multi_ro: "/multi_ro"}[elements["stats-dataset"].value];
+  const query = new URLSearchParams({view: "statistics", pipeline: elements["stats-pipeline"].value});
+  location.assign(path + "?" + query);
+});
+elements["stats-pipeline"].addEventListener("change", () => {
+  comparisonJobs = []; comparisonInfo = null;
+  elements["statistics-table"].replaceChildren();
+  controls();
+});
 elements["rrf-view"].addEventListener("click", () => changeView("rrf"));
 elements["run-rrf"].addEventListener("click", runRrf);
 elements.method.addEventListener("change", () => {
@@ -825,7 +875,10 @@ for (const id of ["show-chart", "show-method-chart", "line-metric", "line-model"
 elements.stop.addEventListener("click", () => state.controller?.abort());
 
 request("/api/cases").then(data => {
+  if (new URLSearchParams(location.search).get("view") === "statistics") changeView("statistics");
   state.cases = data.cases;
+  elements["stats-question"].append(...data.cases.map(item =>
+    new Option(`${item.id} · ${item.question}`, item.id)));
   setupGeneration(data.cases);
 
   for (const id of ["scope", "stats-scope"]) {
@@ -836,6 +889,7 @@ request("/api/cases").then(data => {
   elements["question-rrf-k"].value = data.default_rrf_k;
   elements["dataset-size"].textContent = `${data.cases.length} контрольных вопросов`;
   elements["statistics-size"].textContent = `${data.cases.length} вопросов`;
+  collectionSupport = data.dimension_collections;
   const modelPicker = elements["embedding-model"];
   const providerGroups = new Map();
   for (const [model, provider] of Object.entries(data.model_providers)) {
@@ -863,7 +917,7 @@ request("/api/cases").then(data => {
   }
   modelPicker.addEventListener("change", updateDimensions);
   updateDimensions();
-  for (const strategy of Object.keys(data.collections)) {
+  for (const strategy of data.strategies || Object.keys(data.collections)) {
     const input = node("input");
     input.type = "checkbox";
     input.value = strategy;
@@ -871,14 +925,15 @@ request("/api/cases").then(data => {
     input.addEventListener("change", controls);
     const label = node("label");
     const updateCollection = () => {
-      label.title = data.dimension_collections[modelPicker.value][elements.dimensions.value][strategy];
+      label.title = data.dimension_collections[modelPicker.value]?.[elements.dimensions.value]?.[strategy] || "Недоступно для выбранной модели embeddings";
     };
     modelPicker.addEventListener("change", updateCollection);
     elements.dimensions.addEventListener("change", updateCollection);
     updateCollection();
-    label.append(input, document.createTextNode(strategy));
+    label.append(input, document.createTextNode(strategyLabels[strategy] || strategy));
     elements.strategies.append(label);
   }
+  controls();
   selectQuestion(data.cases[0].id);
 }).catch(error => status(error.message, true));
 
@@ -889,14 +944,21 @@ function comparisonCases() {
   const scope = elements["stats-scope"].value;
   const kind = elements["stats-kind"].value;
   const language = elements["stats-language"].value;
+  const question = elements["stats-question"].value;
   return state.cases.filter(item =>
+    (!question || item.id === question) &&
     (!scope || item.scope === scope) &&
     (!language || item.language === language) &&
     (!kind || (kind === "tariff") === (item.kind === "tariff")));
 }
 
-for (const id of ["stats-kind", "stats-language", "stats-scope"]) {
+for (const id of ["stats-kind", "stats-language", "stats-scope", "stats-question"]) {
   elements[id].addEventListener("change", () => {
+    if (id === "stats-question" && elements[id].value) {
+      for (const filter of ["stats-kind", "stats-language", "stats-scope"]) elements[filter].value = "";
+    } else if (id !== "stats-question") {
+      elements["stats-question"].value = "";
+    }
     controls();
     updateComparison();
   });
@@ -915,20 +977,20 @@ function setupComparison(data) {
   }
   for (const [method, title] of Object.entries(methods)) {
     if (method === "hybrid_stanza_llm") {
-      addChoice("compare-methods", method, "Гибридный · без BGE", true);
-      addChoice("compare-methods", method + ":on", "Гибридный · с BGE", false);
-      addChoice("compare-methods", method + ":llm", "Гибридный · BGE + LLM Router", false);
+      addChoice("compare-methods", method, "Гибридный · без реранкера", true);
+      addChoice("compare-methods", method + ":on", "Гибридный · с реранкером", false);
+      addChoice("compare-methods", method + ":llm", "Гибридный · реранкер + LLM Router", false);
     } else {
       addChoice("compare-methods", method, title, false);
-      addChoice("compare-extra", method + ":on", title + " · с BGE", false);
-      addChoice("compare-extra", method + ":llm", title + " · BGE + LLM Router", false);
+      addChoice("compare-extra", method + ":on", title + " · с реранкером", false);
+      addChoice("compare-extra", method + ":llm", title + " · реранкер + LLM Router", false);
     }
     addChoice("compare-extra", method + ":oracle", title + " · Oracle", false);
   }
   for (const [model, sizes] of Object.entries(data.dimension_collections)) {
     for (const size of Object.keys(sizes).map(Number)) {
       const name = model.replace("text-embedding-3-", "OpenAI 3 ").replace("amazon.titan-embed-text-v2:0", "Titan v2")
-        .replace("eu.cohere.embed-v4:0", "Cohere v4");
+        .replace("eu.cohere.embed-v4:0", "Cohere v4").replace("local/multilingual-e5-small", "Local E5");
       addChoice("compare-models", JSON.stringify({model, dimensions: size, name}), name + " · " + size,
         model === data.default_model && size === data.default_dimensions[model]);
     }
@@ -937,7 +999,7 @@ function setupComparison(data) {
 
 function selectedSearchModes() {
   return Array.from(document.querySelectorAll("#compare-methods input:checked, #compare-extra input:checked"),
-    box => box.value);
+    box => box.value).filter(value => !agenticModes.includes(elements["stats-pipeline"].value) || !value.endsWith(":oracle"));
 }
 
 function comparisonPlan() {
@@ -947,7 +1009,7 @@ function comparisonPlan() {
     const [method, variant = "off"] = choice.split(":");
     const lexical = method.startsWith("bm25");
     return (lexical ? models.slice(0, 1) : models).map(config => ({
-      ...config, method, lexical, llm: variant === "llm", oracle: variant === "oracle",
+      ...config, method, lexical, variant, llm: variant === "llm", oracle: variant === "oracle",
       depth: variant === "off" ? 0 : Number(elements["compare-depth"].value),
       label: lexical ? "Без эмбеддинга" : config.name + " · " + config.dimensions,
     }));
@@ -955,6 +1017,7 @@ function comparisonPlan() {
 }
 
 function candidateDepth(job, item) {
+  if (elements["stats-pipeline"].value !== "standard") return job.depth;
   if (job.llm) {
     const decision = job.routes.get(item.id);
     if (!decision) return null;
@@ -965,7 +1028,7 @@ function candidateDepth(job, item) {
 
 function emptyTotals(selected) {
   return Object.fromEntries(selected.map(strategy => [
-    strategy, { ok: 0, errors: 0, hit: 0, hitAt10: 0, rr: 0, complete: 0, misses: [] },
+    strategy, { ok: 0, errors: 0, hit: 0, hitAt10: 0, rr: 0, complete: 0, completeAt10: 0, completeAt10Known: 0, misses: [] },
   ]));
 }
 
@@ -982,6 +1045,10 @@ function accumulate(totals, results, id) {
     stats.hitAt10 += Number(metrics.hit_at_10);
     stats.rr += metrics.reciprocal_rank;
     stats.complete += Number(metrics.complete);
+    if (typeof metrics.complete_at_10 === "boolean") {
+      stats.completeAt10Known++;
+      stats.completeAt10 += Number(metrics.complete_at_10);
+    }
     if (!metrics.hit) stats.misses.push(id);
   }
 }
@@ -1018,17 +1085,139 @@ function updateComparison() {
   else elements.misses.hidden = true;
 }
 
+elements["statistics-failures-load"].addEventListener("click", async () => {
+  const target = elements["statistics-failures-results"];
+  if (state.running) { target.textContent = "Дождитесь завершения прогона."; return; }
+  const tasks = [];
+  for (const job of comparisonJobs) for (const [strategy, results] of Object.entries(job.results)) {
+    for (const [id, result] of results) {
+      if (result.metrics?.complete_at_10 === false) tasks.push({job, strategy, id, key: result.cache_key});
+    }
+  }
+  target.replaceChildren();
+  if (!tasks.length) { target.textContent = "Нет проверенных вопросов с Complete@10 = 0 в текущем сравнении."; return; }
+  const button = elements["statistics-failures-load"];
+  button.disabled = true;
+  try {
+    const collected = [];
+    for (let start = 0; start < tasks.length; start += 8) {
+      target.textContent = `Загрузка трасс: ${start} из ${tasks.length}…`;
+      collected.push(...await Promise.all(tasks.slice(start, start + 8).map(async task => {
+        if (!task.key) return {...task, error: "Не указан ключ настроек трассы."};
+        try {
+          const params = new URLSearchParams({id: task.id, settings: task.key});
+          const data = await request(`/api/statistics-traces?${params}`);
+          return {...task, data};
+        } catch (error) { return {...task, error: error.message}; }
+      })));
+    }
+    target.replaceChildren();
+    for (const item of collected) {
+      const panel = node("details");
+      panel.append(node("summary", `${item.id} · ${item.strategy} · ${item.job.title} · ${item.job.label}`));
+      const trace = item.data?.traces?.[0];
+      if (!trace) {
+        panel.append(node("p", item.error || "Для этих настроек трасса не найдена."));
+        target.append(panel);
+        continue;
+      }
+      panel.append(node("p", trace.question));
+      const branches = trace.branches || [trace];
+      if (trace.branches) for (const [i, branch] of branches.entries()) {
+        panel.append(node("p", `${i + 1}. ${branch.question} · ${branch.route} · реранкер ${branch.reranker_applied ? "применён" : "не применён"}`));
+      }
+      const wrap = node("div", null, "table-wrap"), table = node("table"), header = node("tr");
+      for (const title of ["Эталонный чанк", "Vector", "BM25", "Hybrid RRF", "Реранкер / итог ветки", "Общий Top-10"]) header.append(node("th", title));
+      table.append(header);
+      const ranks = (hits, id) => {
+        if (!hits) return "—";
+        const rank = hits.findIndex(hit => hit.chunk.id === id);
+        return rank < 0 ? "—" : String(rank + 1);
+      };
+      for (const chunk of item.data.expected_chunks[item.strategy] || []) {
+        const row = node("tr"), description = node("td");
+        const detail = node("details");
+        detail.append(node("summary", `${chunk.id.slice(0, 8)} · эталоны ${chunk.evidence_ids.join(", ")}`));
+        detail.append(node("p", chunk.text || "Текст чанка недоступен."));
+        description.append(detail); row.append(description);
+        for (const stage of ["semantic", "bm25", "rrf", "final"]) {
+          row.append(node("td", branches.map(branch => ranks(branch[stage], chunk.id)).join(" / ")));
+        }
+        row.append(node("td", ranks(trace.final, chunk.id)));
+        table.append(row);
+      }
+      wrap.append(table); panel.append(wrap); target.append(panel);
+    }
+  } finally { button.disabled = false; }
+});
+
+elements["statistics-trace-load"].addEventListener("click", async () => {
+  const target = elements["statistics-trace-results"];
+  const id = elements["statistics-trace-question"].value;
+  target.textContent = "Загрузка…";
+  try {
+    const data = await request(`/api/statistics-traces?id=${encodeURIComponent(id)}`);
+    target.replaceChildren();
+    if (!data.traces.length) { target.textContent = "Сохранённых трасс нет. Запустите статистику для этого вопроса."; return; }
+    for (const trace of data.traces) {
+      const config = trace.settings;
+      const panel = node("details");
+      panel.append(node("summary", `${trace.updated_at} · ${config.strategy} · ${config.method} · ${config.model} · k=${config.rrf_k ?? "—"} · ${config.pipeline === "agentic_hyde" ? "Agentic + HyDE" : config.pipeline === "agentic" ? "Agentic RAG" : config.pipeline === "decomposed" ? "Pipeline v2" : "Прежний pipeline"} · ${config.reranker || "без реранкера"}${trace.final_reranker_applied ? " · экспериментальный финальный реранкер" : ""}`));
+      if (trace.agent_coverage) panel.append(node("p", `Общий вопрос: ${trace.agent_coverage.covered ? "покрыт" : "покрыт не полностью"}`));
+      if (trace.agent_context_status) trace.agent_context_status.forEach((status, index) => {
+        panel.append(node("p", `Подвопрос ${index + 1}: ${status.covered ? "покрыт" : "недостаточно данных"}${trace.retried_branches.includes(index) ? " · повторный поиск" : ""} (оценка модели)`));
+      });
+      const gold = data.expected_chunks[config.strategy] || [];
+      const branches = trace.branches || [trace];
+      for (const [index, branch] of branches.entries()) {
+        panel.append(node("p", `${trace.branches ? `${branch.attempt === "retry" ? "Повторный поиск" : `Подвопрос ${index + 1}`}: ${branch.question} · ${branch.route}` : trace.question} · реранкер ${branch.reranker_applied ? "применён" : "не применён"}`));
+        if (branch.hyde) {
+          const hypothetical = node("details");
+          hypothetical.append(node("summary", "HyDE · текст для векторного поиска"), node("p", branch.hyde));
+          panel.append(hypothetical);
+        }
+        const table = node("table"), header = node("tr");
+        for (const name of ["Эталон", "Vector", "BM25", "RRF", "Итог"]) header.append(node("th", name));
+        table.append(header);
+        for (const chunk of gold) {
+          const row = node("tr");
+          row.append(node("td", `${chunk.id.slice(0, 8)} · фрагменты ${chunk.evidence_ids.join(", ")}`));
+          for (const stage of ["semantic", "bm25", "rrf", "final"]) {
+            const hits = branch[stage];
+            const rank = hits?.findIndex(hit => hit.chunk.id === chunk.id);
+            row.append(node("td", !hits ? "—" : rank < 0 ? `нет в ${hits.length}` : String(rank + 1)));
+          }
+          table.append(row);
+        }
+        panel.append(table);
+      }
+      if (trace.branches) for (const chunk of gold) {
+        const rank = trace.final.findIndex(hit => hit.chunk.id === chunk.id);
+        if (trace.final_reranker_applied && trace.merged) {
+          const before = trace.merged.findIndex(hit => hit.chunk.id === chunk.id);
+          panel.append(node("p", `${chunk.id.slice(0, 8)} · после объединения: ${before < 0 ? `нет в ${trace.merged.length}` : before + 1} · после финального реранкера: ${rank < 0 ? `нет в ${trace.final.length}` : rank + 1}`));
+        } else {
+          panel.append(node("p", `Общий итог · ${chunk.id.slice(0, 8)}: ${rank < 0 ? `нет в ${trace.final.length}` : rank + 1}`));
+        }
+      }
+      target.append(panel);
+    }
+  } catch (error) { target.textContent = error.message; }
+});
+
 async function runComparison() {
   const plan = comparisonPlan();
   const selected = strategies();
   const k = elements["question-rrf-k"];
   const items = comparisonCases();
+  elements["statistics-trace-question"].replaceChildren(...items.map(item => new Option(`${item.id} · ${item.question}`, item.id)));
   if (state.running || !items.length || !plan.length || !selected.length || !k.reportValidity()) return;
   const rrfK = k.valueAsNumber;
   state.running = true;
   state.controller = new AbortController();
   const {signal} = state.controller;
   comparisonJobs = [];
+  elements["statistics-failures-results"].replaceChildren();
   elements.misses.hidden = true;
   controls();
   const problems = [];
@@ -1037,17 +1226,18 @@ async function runComparison() {
   comparisonInfo = {strategies: selected, total: plan.length * selected.length};
   const count = items.length;
   try {
-    if (plan.some(job => job.llm)) comparisonInfo.routes = await classifyQuestions(items, signal);
+    if (elements["stats-pipeline"].value === "standard" && plan.some(job => job.llm)) comparisonInfo.routes = await classifyQuestions(items, signal);
     for (const job of plan) {
       if (job.llm) job.routes = comparisonInfo.routes;
       const {method, model, dimensions} = job;
       const rank = hybridMethods.includes(method) ? rrfK : undefined;
       job.title = methods[method] + (rank === undefined ? "" : " · k=" + rank)
-        + (job.llm ? ` · BGE Top-${job.depth} · LLM Router` : job.oracle ? ` · Oracle ${job.depth}` : job.depth ? ` · BGE ${job.depth}` : rank !== undefined ? " · без BGE" : "");
+        + (job.llm ? ` · Реранкер Top-${job.depth} · LLM Router` : job.oracle ? ` · Oracle ${job.depth}` : job.depth ? ` · Реранкер ${job.depth}` : rank !== undefined ? " · без реранкера" : "");
+      if (elements["stats-pipeline"].value !== "standard") job.title = (elements["stats-pipeline"].value === "agentic_hyde" ? "Agentic + HyDE · " : elements["stats-pipeline"].value === "agentic" ? "Agentic RAG · " : "Pipeline v2 · ") + job.title;
       job.results = Object.fromEntries(selected.map(key => [key, new Map()]));
       comparisonJobs.push(job);
       // Reuse matching baseline rows; a missing BGE branch still needs retrieval.
-      const branches = job.oracle || job.llm ? comparisonJobs.filter(other => !other.oracle && !other.llm &&
+      const branches = elements["stats-pipeline"].value === "standard" && (job.oracle || job.llm) ? comparisonJobs.filter(other => !other.oracle && !other.llm &&
         other.method === method && other.model === model && other.dimensions === dimensions) : [];
       if (branches.length) {
         for (const branch of branches) {
@@ -1066,16 +1256,16 @@ async function runComparison() {
         }
       }
       if (!force) {
-        const depths = job.oracle || job.llm ? [0, job.depth] : [job.depth];
+        const depths = elements["stats-pipeline"].value === "standard" && (job.oracle || job.llm) ? [0, job.depth] : [job.depth];
         await Promise.all(selected.map(async strategy => {
           for (const depth of depths) {
             const data = await request("/api/statistics", {
               method: "POST", headers: { "Content-Type": "application/json" }, signal,
-              body: JSON.stringify({ strategy, method, embedding_model: model, dimensions, rrf_k: rank, rerank_candidates: depth }),
+              body: JSON.stringify({ strategy, method, embedding_model: model, dimensions, rrf_k: rank, rerank_candidates: depth, reranker: elements["compare-reranker"].value, pipeline: elements["stats-pipeline"].value, rerank_mode: job.variant, require_trace: true }),
             });
             for (const [id, metrics] of Object.entries(data.results)) {
               if (byId.has(id) && candidateDepth(job, byId.get(id)) === depth) {
-                job.results[strategy].set(id, { strategy, metrics, source: data.source });
+                job.results[strategy].set(id, { strategy, metrics, source: data.source, cache_key: data.cache_key });
               }
             }
           }
@@ -1090,13 +1280,13 @@ async function runComparison() {
       for (let i = 0; i < pending.length && active.size; i++) {
         const id = pending[i].id;
         const missing = [...active].filter(key => !job.results[key].has(id));
-        if (i % 20 === 0) {
+        if (i % 20 === 0 && elements["stats-pipeline"].value === "standard") {
           const batch = pending.slice(i, i + 20).filter(item => [...active].some(key => !job.results[key].has(item.id)));
           await prepareEmbeddings(batch, method, model, dimensions, signal);
         }
         if (!missing.length) continue;
         const results = await Promise.all(missing.map(strategy =>
-          search(id, strategy, method, model, dimensions, signal, rank, true, candidateDepth(job, pending[i]))));
+          search(id, strategy, method, model, dimensions, signal, rank, true, candidateDepth(job, pending[i]), job.variant)));
         for (const result of results) job.results[result.strategy].set(id, result);
         if (results.every(result => result.disconnected)) {
           throw new Error(job.title + " · " + job.label + " · " + results[0].error + " после трёх попыток.");
@@ -1325,7 +1515,7 @@ window.addEventListener("hashchange", () => {
 
 function setupGeneration(cases) {
   const get = name => elements["gen-" + name];
-  let candidates = [], stopped = false;
+  let candidates = [], stopped = false, v2Cases = [], chartResults = [], datasetRequest = 0;
   const metrics = {faithfulness: "Faithfulness", relevancy: "Answer Relevancy"};
   const fmt = value => Number.isFinite(value) ? value.toFixed(3) : "—";
   function selection() {
@@ -1339,23 +1529,72 @@ function setupGeneration(cases) {
     get("count").textContent = "Выбрано " + count + " из " + candidates.length;
     get("run").disabled = !count;
     get("run").textContent = (get("online").checked ? "Оценить" : "Только кеш") + " (" + count + ")";
-    get("note").textContent = get("source").value === "gold"
+    get("strategy").disabled = get("reranker").disabled = get("source").value !== "v2";
+    get("dataset").disabled = get("source").value !== "v2";
+    get("summary").hidden = get("source").value === "v2";
+    get("lang").disabled = get("topic").disabled = get("source").value === "v2";
+    get("note").textContent = get("source").value === "v2"
+      ? "Сохранённая выдача Pipeline v2 · Top-5 и Top-10, не более 8000 символов на каждый ответ. При отсутствии снимка сначала выполните поиск во вкладке Retriever · RAGAS с теми же настройками."
+      : get("source").value === "gold"
       ? "Проверка генерации на размеченных абзацах. Поиск и Qdrant не требуются."
       : "Cohere v4 · 1536 · Paragraph · Hybrid RRF k=1 · LLM Router · BGE Top-20 для general. В ответ попадает до 5 чанков и 8000 символов.";
   }
   function reset() {
     get("online").checked = false;
     get("results").replaceChildren();
+    chartResults = []; get("chart-panel").hidden = get("table-panel").hidden = true;
     get("status").textContent = "";
     for (const key of Object.keys(metrics)) get(key).textContent = "—";
     update();
   }
   function filter() {
     const lang = get("lang").value, topic = get("topic").value;
-    candidates = cases.filter(c => (!lang || lang === c.language) &&
+    candidates = get("source").value === "v2" ? v2Cases : cases.filter(c => (!lang || lang === c.language) &&
       (!topic || (topic === "tariff") === (c.kind === "tariff")));
     get("question").replaceChildren(...candidates.map(c => new Option(c.id + " · " + c.question, c.id)));
     reset();
+  }
+  function metricChart(generation, retrieval, k) {
+    const metrics = [
+      ["Context Precision@" + k, retrieval?.context_precision],
+      ["Context Recall@" + k, retrieval?.context_recall],
+      ["Faithfulness", generation.faithfulness],
+      ["Answer Relevancy", generation.relevancy],
+    ];
+    const wrapper = node("div", null, "generation-radar");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 240 240");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", metrics.map(([name, value]) => name + ": " + fmt(value)).join(", "));
+    function shape(tag, attrs) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+      svg.append(el);
+    }
+    const point = (i, value) => {
+      const angle = -Math.PI / 2 + i * Math.PI / 2;
+      return [120 + 90 * value * Math.cos(angle), 120 + 90 * value * Math.sin(angle)];
+    };
+    for (const level of [.25, .5, .75, 1]) {
+      shape("polygon", {points: metrics.map((_, i) => point(i, level).join(",")).join(" "), class: "radar-grid"});
+    }
+    metrics.forEach((_, i) => {
+      const [x, y] = point(i, 1);
+      shape("line", {x1: 120, y1: 120, x2: x, y2: y, class: "radar-axis"});
+    });
+    if (metrics.every(([, value]) => Number.isFinite(value))) {
+      shape("polygon", {points: metrics.map(([, value], i) => point(i, Math.max(0, Math.min(1, value))).join(",")).join(" "), class: "radar-fill"});
+    }
+    metrics.forEach(([, value], i) => {
+      if (!Number.isFinite(value)) return;
+      const [x, y] = point(i, Math.max(0, Math.min(1, value)));
+      shape("circle", {cx: x, cy: y, r: 4, class: "radar-point"});
+    });
+    const legend = node("ol", null, "radar-legend");
+    for (const [name, value] of metrics) legend.append(node("li", name + " · " + fmt(value)));
+    wrapper.append(svg, legend);
+    if (metrics.some(([, value]) => !Number.isFinite(value))) wrapper.append(node("p", "Для построения четырёхугольника нужны все четыре оценки. Прочерк означает, что оценки нет в кеше.", "muted"));
+    return wrapper;
   }
   function display(c, result, results) {
     const card = node("details", null, "panel");
@@ -1368,6 +1607,7 @@ function setupGeneration(cases) {
         ? fmt(values.reduce((a,b) => a + b, 0) / values.length) + " · n = " + values.length : "—";
       scores.push(title + " " + fmt(result.scores[key]));
     }
+    scores.push("Factual Correctness (F1) " + fmt(result.scores.factual_correctness));
     card.append(node("p", scores.join("   ·   ")),
       node("p", "Генератор " + result.model + " · Судья " + result.judge +
         (result.route ? " · " + result.route : ""), "muted"),
@@ -1385,8 +1625,80 @@ function setupGeneration(cases) {
     }
     get("results").append(card);
   }
+  function drawChart() {
+    const k = get("chart-k").value, selected = get("chart-question").value;
+    const items = selected === "average" ? chartResults : chartResults.filter(item => item.case.id === selected);
+    const mean = (group, key) => {
+      const values = items.map(item => item.byK[k]?.[group]?.[key]).filter(Number.isFinite);
+      return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+    };
+    const generation = {faithfulness: mean("scores", "faithfulness"), relevancy: mean("scores", "relevancy")};
+    const retrieval = {context_precision: mean("retrievalScores", "context_precision"), context_recall: mean("retrievalScores", "context_recall")};
+    get("chart").replaceChildren(metricChart(generation, retrieval, k));
+  }
+  function displayV2(c, byK) {
+    const card = node("details", null, "panel");
+    card.append(node("summary", c.id + " · " + c.question));
+    for (const k of [5, 10]) {
+      const result = byK[k], detail = node("details");
+      detail.append(node("summary", "Top-" + k + " · ответ и контекст"), node("p", result.answer || "Ответа в кеше пока нет."));
+      if (result.error) detail.append(node("p", result.error, "error"));
+      for (const p of result.passages || []) {
+        const article = node("article");
+        article.append(node("small", p.label + " " + p.source + " · стр. " + p.pages.join(", "), "muted"), node("p", p.text));
+        detail.append(article);
+      }
+      card.append(detail);
+    }
+    get("results").append(card);
+    chartResults.push({case:c, byK});
+    renderTable();
+    const choice = get("chart-question").value;
+    get("chart-question").replaceChildren(new Option("Среднее по вопросам", "average"), ...chartResults.map(item => new Option(item.case.id + " · " + item.case.question, item.case.id)));
+    get("chart-question").value = choice || "average";
+    get("chart-panel").hidden = false;
+    drawChart();
+  }
+  function renderTable() {
+    const table = node("table"), head = node("tr"), body = node("tbody");
+    const fields = [["Context Recall", "retrievalScores", "context_recall"], ["Context Precision", "retrievalScores", "context_precision"],
+      ["Faithfulness", "scores", "faithfulness"], ["Answer Relevancy", "scores", "relevancy"],
+      ["Factual Correctness (F1)", "scores", "factual_correctness"]];
+    for (const title of ["Вопрос", ...[5, 10].flatMap(k => fields.map(([name]) => name + "@" + k))]) head.append(node("th", title));
+    const average = node("tr"); average.append(node("th", "Среднее"));
+    for (const k of [5, 10]) for (const [, group, key] of fields) {
+      const values = chartResults.map(item => item.byK[k]?.[group]?.[key]).filter(Number.isFinite);
+      average.append(node("td", values.length ? fmt(values.reduce((a, b) => a + b, 0) / values.length) + " · n=" + values.length : "—"));
+    }
+    body.append(average);
+    for (const item of chartResults) {
+      const row = node("tr"); row.append(node("td", item.case.id));
+      for (const k of [5, 10]) for (const [, group, key] of fields) row.append(node("td", fmt(item.byK[k]?.[group]?.[key])));
+      body.append(row);
+    }
+    table.append(head, body); get("table").replaceChildren(table); get("table-panel").hidden = false;
+  }
+  get("chart-question").onchange = get("chart-k").onchange = drawChart;
   get("lang").onchange = get("topic").onchange = filter;
-  get("source").onchange = get("size").onchange = get("question").onchange = reset;
+  async function rootRequest(url, options) {
+    const response = await fetch(url, options), data = await response.json();
+    if (!response.ok) throw new Error(data.error || "Ошибка запроса.");
+    return data;
+  }
+  async function loadDataset() {
+    const seq = ++datasetRequest;
+    v2Cases = []; filter();
+    get("status").textContent = "Загрузка набора…";
+    try {
+      const data = await rootRequest("/api/ragas-retriever?dataset=" + encodeURIComponent(get("dataset").value));
+      if (seq !== datasetRequest) return;
+      v2Cases = data;
+      if (get("source").value === "v2") filter();
+    } catch (error) { if (seq === datasetRequest && get("source").value === "v2") get("status").textContent = error.message; }
+  }
+  get("source").onchange = filter;
+  get("dataset").onchange = loadDataset;
+  get("strategy").onchange = get("reranker").onchange = get("size").onchange = get("question").onchange = reset;
   get("online").onchange = update;
   get("stop").onclick = () => { stopped = true; get("status").textContent = "Остановка после текущего вопроса…"; };
   get("run").onclick = async () => {
@@ -1396,11 +1708,37 @@ function setupGeneration(cases) {
     get("controls").disabled = get("run").disabled = true;
     get("stop").disabled = false;
     get("results").replaceChildren();
+    chartResults = []; get("chart-panel").hidden = get("table-panel").hidden = true;
     for (const key of Object.keys(metrics)) get(key).textContent = "—";
     try {
       for (const c of selected) {
         if (stopped) break;
         get("status").textContent = c.id + " · " + (results.length + 1) + " из " + selected.length;
+        if (source === "v2") {
+          const byK = {};
+          for (const k of [5, 10]) {
+            get("status").textContent = c.id + " · Top-" + k + " · " + (results.length + 1) + " из " + selected.length;
+            const data = await rootRequest("/api/generation", {method:"POST", headers:{"Content-Type":"application/json"},
+              body: JSON.stringify({id:c.id, source, k, online, dataset:get("dataset").value, strategy:get("strategy").value, reranker:get("reranker").value})});
+            try {
+              const retrieval = await rootRequest("/api/ragas-retriever", {method:"POST", headers:{"Content-Type":"application/json"},
+                body: JSON.stringify({id:c.id, k, metrics:["context_precision", "context_recall"], online:false,
+                  dataset:get("dataset").value, pipeline:"decomposed", strategy:get("strategy").value, reranker:get("reranker").value})});
+              data.retrievalScores = retrieval.scores;
+            } catch (_) { data.retrievalScores = {}; }
+            byK[k] = data;
+            if (data.error) break;
+          }
+          for (const k of [5, 10]) byK[k] ||= {scores:{}, retrievalScores:{}};
+          results.push(byK[10]); displayV2(c, byK);
+          for (const key of Object.keys(metrics)) {
+            const values = results.map(r => r.scores?.[key]).filter(Number.isFinite);
+            get(key).textContent = values.length ? fmt(values.reduce((a,b) => a+b, 0) / values.length) + " · n = " + values.length + " · Top-10" : "—";
+          }
+          const error = byK[5].error || byK[10].error;
+          if (error) { get("status").textContent = c.id + " · " + error; return; }
+          continue;
+        }
         const data = await request("/api/generation", {method:"POST", headers:{"Content-Type":"application/json"},
           body: JSON.stringify({id:c.id, source, online})});
         results.push(data);
@@ -1419,6 +1757,7 @@ function setupGeneration(cases) {
   };
   get("view").onclick = () => changeView("generation");
   filter();
+  loadDataset();
 }
 
 {
@@ -1427,7 +1766,10 @@ function setupGeneration(cases) {
   const titles = {context_precision:"Context Precision", context_recall:"Context Recall"};
   const chosen = () => [...get("metrics").querySelectorAll("input:checked")].map(x => x.value);
   function refresh() {
-    get("run").disabled = busy || !questions.length || !chosen().length;
+    const limit = get("limit");
+    limit.setCustomValidity(limit.value && (!Number.isInteger(Number(limit.value)) || Number(limit.value) < 1 || Number(limit.value) > questions.length)
+      ? `Укажите число от 1 до ${questions.length}.` : "");
+    get("run").disabled = busy || !questions.length || !chosen().length || !limit.checkValidity();
     get("run").textContent = get("online").checked ? "Рассчитать весь набор" : "Только кеш";
   }
   let contextRequest = 0;
@@ -1439,7 +1781,7 @@ function setupGeneration(cases) {
     if (!key) return;
     get("context-status").textContent = "Загрузка…";
     try {
-      const params = new URLSearchParams({dataset:get("dataset").value, id:key, preprocessing:get("preprocessing").value});
+      const params = new URLSearchParams({dataset:get("dataset").value, id:key, reranker:get("reranker").value, pipeline:get("pipeline").value, strategy:get("strategy").value});
       const response = await fetch("/api/ragas-context?" + params);
       const data = await response.json();
       if (sequence !== contextRequest) return;
@@ -1453,6 +1795,38 @@ function setupGeneration(cases) {
         card.append(node("strong", "Чанк " + (i + 1)), node("p", text));
         target.append(card);
       });
+      function showRanking(ranking, route, title) {
+        const info = route === "tariff"
+          ? "Маршрут tariff: реранкер не применялся, итоговый порядок совпадает с RRF."
+          : `Маршрут general: применён ${data.reranker === "cohere" ? "Cohere" : "BGE"}.`;
+        const details = node("details");
+        details.open = true;
+        details.append(node("summary", title), node("p", info + " Прочерк означает, что чанк отсутствует в сохранённом списке этого этапа."));
+        const table = node("table"), head = node("tr"), body = node("tbody");
+        for (const title of ["Чанк", "Вектор", "BM25", "RRF", route === "tariff" ? "Реранкер" : data.reranker === "cohere" ? "Cohere" : "BGE", "Итог"]) head.append(node("th", title));
+        table.append(head, body);
+        for (const item of ranking) {
+          const row = node("tr"), textCell = node("td"), chunk = node("details");
+          chunk.append(node("summary", item.id.slice(0, 12)), node("p", item.text));
+          textCell.append(chunk); row.append(textCell);
+          for (const value of [item.semantic_rank, item.bm25_rank, item.rrf_rank,
+            route === "general" ? item.final_rank : null, item.final_rank]) row.append(node("td", value == null ? "—" : String(value)));
+          body.append(row);
+        }
+        details.append(table); target.append(details);
+      }
+      if (data.agent) {
+        if (data.agent.coverage) target.append(node("p", `Общий вопрос: ${data.agent.coverage.covered ? "покрыт" : "покрыт не полностью"}`));
+        data.agent.context_status.forEach((status, i) => target.append(node("p", `Подвопрос ${i + 1}: ${status.covered ? "покрыт" : "недостаточно данных"}${data.agent.retried_branches.includes(i) ? " · повторный поиск" : ""} (оценка модели)`)));
+      }
+      if (data.branches) {
+        target.append(node("p", "Подготовленный вопрос · " + data.plan.question));
+        data.branches.forEach((branch, i) => showRanking(branch.ranking, branch.route, `${branch.attempt === "retry" ? "Повторный поиск" : `Подвопрос ${i + 1}`} · ${branch.question}`));
+      } else if (data.ranking) {
+        showRanking(data.ranking, data.route, "Позиции кандидатов по этапам");
+      } else {
+        target.append(node("p", "Для этого сохранённого снимка позиции по этапам недоступны.", "muted"));
+      }
     } catch (e) {
       if (sequence === contextRequest) get("context-status").textContent = e.message;
     }
@@ -1476,6 +1850,7 @@ function setupGeneration(cases) {
       if (requestId !== datasetRequest) return;
       if (!response.ok) throw new Error(data.error || "Не удалось загрузить набор");
       questions = data;
+      get("limit").max = questions.length;
       get("context-question").replaceChildren(...questions.map(q => new Option(q.id + " · " + q.question, q.id)));
       get("status").textContent = "";
       showContext();
@@ -1484,24 +1859,31 @@ function setupGeneration(cases) {
   }
   get("view").onclick = () => { changeView("ragas"); if (!questions.length) loadRagasDataset(); };
   get("dataset").onchange = loadRagasDataset;
-  get("preprocessing").onchange = () => {
+  const refreshRagasContext = () => {
     get("results").replaceChildren();
     get("status").textContent = "";
     showContext();
   };
+  get("reranker").onchange = refreshRagasContext;
+  get("strategy").onchange = refreshRagasContext;
+  get("pipeline").onchange = () => { refresh(); refreshRagasContext(); };
   for (const id of ["online","metrics"]) get(id).onchange = refresh;
+  get("limit").oninput = refresh;
   get("k").onchange = () => { refresh(); showContext(); };
   get("stop").onclick = () => { stopped = true; get("status").textContent = "Остановка после текущего вопроса…"; };
   get("run").onclick = async () => {
     const selected = chosen(), online = get("online").checked;
-    const columns = selected.flatMap(metric => [5, 10].map(k => ({metric, k})));
-    const batch = questions;
+    const ks = [5, 10];
+    const columns = selected.flatMap(metric => ks.map(k => ({metric, k})));
+    const batch = questions.slice(0, get("limit").value ? Number(get("limit").value) : questions.length);
     const table = node("table"), head = node("tr"), body = node("tbody");
-    for (const name of ["Вопрос", ...columns.map(x => titles[x.metric] + "@" + x.k)]) head.append(node("th", name));
+    for (const name of ["Вопрос", ...columns.map(x => titles[x.metric] + "@" + x.k), "Hit@10", "Complete@10", "Max(Recall@5, Complete@5)", "Max(Recall@10, Complete@10)"]) head.append(node("th", name));
     table.append(head, body); get("results").replaceChildren(table);
     const values = Object.fromEntries(columns.map(x => [x.metric + "@" + x.k, []]));
+    const retrievalValues = {hit_at_10: [], complete_at_10: []};
+    const maxValues = {5: [], 10: []};
     busy = true; stopped = false; get("stop").disabled = false;
-    for (const id of ["dataset","preprocessing","k","online","metrics"]) get(id).disabled = true;
+    for (const id of ["dataset","pipeline","strategy","reranker","limit","k","online","metrics"]) get(id).disabled = true;
     refresh();
     try {
       for (const [index, q] of batch.entries()) {
@@ -1509,20 +1891,33 @@ function setupGeneration(cases) {
         get("status").textContent = q.id + " · " + (index+1) + " / " + batch.length;
         const row = node("tr"); row.append(node("td",q.id));
         const scores = {};
-        for (const k of [5, 10]) {
+        let retrievalMetrics = null;
+        for (const k of ks) {
           if (stopped) break;
           get("status").textContent = q.id + " · Top-" + k + " · " + (index+1) + " / " + batch.length;
           const response = await fetch("/api/ragas-retriever", {method:"POST",headers:{"Content-Type":"application/json"},
-            body:JSON.stringify({id:q.id,k,metrics:selected,online,dataset:get("dataset").value,preprocessing:get("preprocessing").value})});
+            body:JSON.stringify({id:q.id,k,metrics:selected,online,dataset:get("dataset").value,reranker:get("reranker").value,pipeline:get("pipeline").value,strategy:get("strategy").value})});
           const data = await response.json();
           if (!response.ok) throw new Error(data.error || "Ошибка запроса");
           if (data.error) throw new Error(q.id + " · " + data.error);
           scores[k] = data.scores;
+          if (k === 10) retrievalMetrics = data.retrieval_metrics;
         }
         for (const {metric, k} of columns) {
           const v = scores[k]?.[metric];
           row.append(node("td",Number.isFinite(v) ? v.toFixed(3) : "—"));
           if (Number.isFinite(v)) values[metric + "@" + k].push(v);
+        }
+        for (const metric of ["hit_at_10", "complete_at_10"]) {
+          const value = retrievalMetrics?.[metric];
+          row.append(node("td", typeof value === "boolean" ? String(Number(value)) : "—"));
+          if (typeof value === "boolean") retrievalValues[metric].push(Number(value));
+        }
+        for (const k of ks) {
+          const recall = scores[k]?.context_recall, complete = retrievalMetrics?.["complete_at_" + k];
+          const max = Number.isFinite(recall) && typeof complete === "boolean" ? Math.max(recall, Number(complete)) : null;
+          row.append(node("td", max === null ? "—" : max.toFixed(3)));
+          if (max !== null) maxValues[k].push(max);
         }
         body.append(row);
       }
@@ -1531,12 +1926,20 @@ function setupGeneration(cases) {
         const v = values[metric + "@" + k];
         row.append(node("td",v.length ? (v.reduce((a,b)=>a+b,0)/v.length).toFixed(3)+" · n="+v.length : "—"));
       }
+      for (const metric of ["hit_at_10", "complete_at_10"]) {
+        const v = retrievalValues[metric];
+        row.append(node("td", v.length ? (100 * v.reduce((a,b) => a + b, 0) / v.length).toFixed(1) + "% · n=" + v.length : "—"));
+      }
+      for (const k of ks) {
+        const v = maxValues[k];
+        row.append(node("td", v.length ? (v.reduce((a,b) => a + b, 0) / v.length).toFixed(3) + " · n=" + v.length : "—"));
+      }
       body.prepend(row);
-      get("status").textContent = stopped ? "Остановлено" : "Готово. Прочерк означает отсутствие оценки в кеше.";
+      get("status").textContent = stopped ? "Остановлено" : "Готово. Прочерк означает отсутствие оценки или данных выдачи для расчёта.";
     } catch (e) { get("status").textContent = e.message; }
     finally {
       busy = false; get("stop").disabled = true;
-      for (const id of ["dataset","preprocessing","k","online","metrics"]) get(id).disabled = false;
+      for (const id of ["dataset","pipeline","strategy","reranker","limit","k","online","metrics"]) get(id).disabled = false;
       get("online").checked = false; refresh();
     }
   };

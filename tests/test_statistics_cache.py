@@ -8,6 +8,20 @@ from retriever_eval.statistics import StatisticsCache
 
 
 class StatisticsTests(TestCase):
+    def test_trace_is_saved_with_metrics_and_required_for_reuse(self):
+        with TemporaryDirectory() as folder:
+            db = QuestionDB(Path(folder) / "questions.sqlite3")
+            cache = StatisticsCache(db, {"a": {"question": "q"}})
+            key = cache.key("local", "col", "paragraph", "semantic", "model", 1536, None)
+            cache.save(key, "a", {"hit": True})
+            self.assertEqual(cache.read(key, require_trace=True)[0], {})
+            cache.save(key, "a", {"hit": True}, {"final": [{"chunk": {"id": "x"}}]})
+            self.assertEqual(cache.read(key, require_trace=True)[0], {"a": {"hit": True}})
+            with db.connect() as conn:
+                self.assertEqual(conn.execute("SELECT count(*) FROM search_statistics_traces").fetchone()[0], 1)
+            cache.save(key, "a", {"hit": False})
+            self.assertEqual(cache.read(key, require_trace=True)[0], {})
+
     def test_resume_and_reuse(self):
         with TemporaryDirectory() as folder:
             db = QuestionDB(Path(folder) / "questions.sqlite3")

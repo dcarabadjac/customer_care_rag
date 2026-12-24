@@ -34,18 +34,21 @@
     <section id="ragas-panel" hidden>
       <div class="panel">
         <h2>Оценка ретривера · RAGAS</h2>
-        <p class="muted">Cohere 1536 · Paragraph · Hybrid · Router + BGE. Для новой настройки поиск будет выполнен при запуске. Эталонные ответы требуют проверки.</p>
+        <p class="muted">Cohere 1536 · выбранный чанкинг · Hybrid · Router + выбранный реранкер. Для новой настройки поиск будет выполнен при запуске. Эталонные ответы требуют проверки.</p>
         <div class="gen-grid">
-          <label>Набор<select id="ragas-dataset"><option value="base">Основной · 400</option><option value="multi">Усложнённый · 50</option></select></label>
-          <label>Обработка BM25<select id="ragas-preprocessing"><option value="current">Текущая · LLM + Stanza</option><option value="experimental">Экспериментальная · исходный текст + LLM + Stanza</option></select></label>
-          <p class="muted">Оценка выполняется для Top-5 и Top-10.</p>
+          <label>Набор<select id="ragas-dataset"><option value="base">Основной · 400</option><option value="multi">Усложнённый · русский · 50</option><option value="multi_ro">Усложнённый · румынский · 50</option></select></label>
+          <label>Pipeline<select id="ragas-pipeline"><option value="standard">Прежний · один вопрос</option><option value="decomposed">Pipeline v2 · до 10 чанков на подвопрос</option><option value="agentic">Agentic RAG · проверка и повторный поиск</option><option value="agentic_hyde">Agentic + HyDE</option></select></label>
+          <label>Чанкинг<select id="ragas-strategy"><option value="paragraph">Paragraph</option><option value="section">Section</option><option value="section_with_parent">Section with parent</option><option value="sliding_window">Sliding window</option><option value="semantic">Semantic 0.78</option><option value="semantic_080">Semantic 0.8 + заголовок</option></select></label>
+          <label>Реранкер<select id="ragas-reranker"><option value="bge">BGE · локально</option><option value="cohere">Cohere Rerank 3.5 · Bedrock</option><option value="amazon">Amazon Rerank 1.0 · Bedrock</option><option value="qwen">Qwen3 Reranker 0.6B · локально</option><option value="llm">LLM · GPT-6 Luna Bedrock</option></select></label>
+          <label>Количество вопросов<input id="ragas-limit" type="number" min="1" step="1" placeholder="Все вопросы"></label>
+          <p class="muted">Pipeline v2 объединяет чанки по рангам. Agentic RAG проверяет покрытие, повторяет поиск при необходимости и распределяет итоговые чанки по подвопросам.</p>
         </div>
         <fieldset id="ragas-metrics"><legend>Метрики</legend>
           <label><input type="checkbox" value="context_precision" checked> Context Precision</label>
           <label><input type="checkbox" value="context_recall" checked> Context Recall</label>
         </fieldset>
-        <label><input type="checkbox" id="ragas-online"> Разрешить платные вызовы OpenAI</label>
-        <p class="muted">Судья получит вопрос, эталонный ответ и найденные чанки отдельно для Top-5 и Top-10. Для нового поиска могут использоваться OpenAI и Amazon Bedrock. Результаты сохраняются в SQLite.</p>
+        <label><input type="checkbox" id="ragas-online"> Разрешить платные вызовы OpenAI и Amazon Bedrock</label>
+        <p class="muted">Оцениваются Top-5 и Top-10 объединённой выдачи. Hit@10 и Complete@10 считаются локально по эталонным чанкам; прочерк означает, что недостаточно сохранённых данных. Онлайн-расчёты RAGAS тарифицируются и сохраняются в кеше.</p>
         <div class="actions"><button id="ragas-run" type="button">Только кеш</button><button id="ragas-stop" type="button" disabled>Остановить</button></div>
         <p id="ragas-status" role="status"></p>
         <div id="ragas-results" class="table-wrap"></div>
@@ -64,7 +67,10 @@
         <div class="panel-title"><h2>Оценка генерации</h2><span class="counter" id="gen-count"></span></div>
         <fieldset id="gen-controls">
           <div class="gen-grid">
-            <label>Контекст<select id="gen-source"><option value="gold">Эталонные чанки</option><option value="retrieved">Ретривер · Top-5</option></select></label>
+            <label>Контекст<select id="gen-source"><option value="v2">Pipeline v2 · Top-5 и Top-10</option><option value="gold">Эталонные чанки</option><option value="retrieved">Ретривер · Top-5</option></select></label>
+            <label>Набор вопросов<select id="gen-dataset"><option value="multi_ro">Усложнённый · румынский · 50</option><option value="multi">Усложнённый · русский · 50</option><option value="base">Основной · 400</option></select></label>
+            <label>Чанкинг<select id="gen-strategy"><option value="section_with_parent">Section with parent</option><option value="paragraph">Paragraph</option><option value="section">Section</option><option value="sliding_window">Sliding window</option><option value="semantic">Semantic 0.78</option><option value="semantic_080">Semantic 0.8 + заголовок</option></select></label>
+            <label>Реранкер<select id="gen-reranker"><option value="cohere">Cohere Rerank 3.5</option><option value="bge">BGE · локально</option></select></label>
             <label>Язык<select id="gen-lang"><option value="">Все</option><option value="ru">RU</option><option value="ro">RO</option></select></label>
             <label>Тема<select id="gen-topic"><option value="">Все</option><option value="tariff">Тарифы</option><option value="other">Нетарифные</option></select></label>
             <label>Размер прогона<select id="gen-size"><option value="1">1 вопрос</option><option>5</option><option>10</option><option>50</option><option value="all">Все по фильтру</option></select></label>
@@ -72,16 +78,30 @@
           <label>Начать с вопроса<select id="gen-question"></select></label>
           <p id="gen-note" class="muted"></p>
           <label><input type="checkbox" id="gen-online"> Разрешить платные API для этого прогона</label>
-          <p class="muted">OpenAI получит вопросы, контекст и ответы для генерации и оценки. В режиме ретривера вопросы также могут передаваться в Amazon Bedrock. Каждый пример требует нескольких вызовов. Готовые результаты берутся из SQLite.</p>
+          <p class="muted">OpenAI получает вопрос и контекст для генерации GPT-6 Luna, а также данные для оценки. Каждый пример требует нескольких платных вызовов. Готовые результаты берутся из SQLite.</p>
         </fieldset>
         <div class="actions"><button type="button" class="primary" id="gen-run">Только кеш</button>
           <button type="button" id="gen-stop" disabled>Остановить</button></div>
         <p role="status" id="gen-status"></p>
       </div>
-      <div class="gen-scores">
+      <div id="gen-summary" class="gen-scores">
         <div class="panel"><h2>Faithfulness</h2><strong id="gen-faithfulness">—</strong><p class="muted">Доля утверждений ответа, подтверждённых переданным контекстом.</p></div>
         <div class="panel"><h2>Answer Relevancy</h2><strong id="gen-relevancy">—</strong><p class="muted">Насколько ответ соответствует вопросу. Эта метрика не проверяет фактическую точность.</p></div>
       </div>
+      <section id="gen-table-panel" class="panel" hidden>
+        <h2>Результаты по вопросам</h2>
+        <p class="muted">Factual Correctness (F1) сравнивает ответ с эталонным ответом; прочерк означает отсутствие эталона или сохранённой оценки. Для расчёта нужны платные вызовы судьи.</p>
+        <div id="gen-table" class="table-wrap"></div>
+      </section>
+      <section id="gen-chart-panel" class="panel" hidden>
+        <h2>Сравнение метрик</h2>
+        <div class="gen-grid">
+          <label>Вопрос<select id="gen-chart-question"></select></label>
+          <label>Количество чанков<select id="gen-chart-k"><option value="5">Top-5</option><option value="10" selected>Top-10</option></select></label>
+        </div>
+        <div id="gen-chart"></div>
+        <p class="muted">Среднее каждой метрики рассчитывается по доступным оценкам; их число может различаться. Метрики ретривера относятся к полной выдаче, генерация — к чанкам в пределах 8000 символов.</p>
+      </section>
       <div id="gen-results"></div>
     </section>
     <section class="noise" id="noise-panel" aria-labelledby="noise-view" hidden>
@@ -98,8 +118,8 @@
 <label><input type="checkbox" value="clean" checked> Исходные</label>
 <label><input type="checkbox" value="noisy" checked> С шумом</label>
 <label><input type="checkbox" value="corrected" checked> После коррекции</label>
-<label><input type="checkbox" value="split"> Шум + декомпозиция</label>
-<label><input type="checkbox" value="corrected_split"> Коррекция + декомпозиция</label>
+<label><input type="checkbox" value="split"> Шум + Pipeline v2</label>
+<label><input type="checkbox" value="corrected_split"> Коррекция + Pipeline v2</label>
 </div>
 <p class="muted">Оба новых режима получают зашумлённый запрос. Для каждого подвопроса отдельно выполняются расширение BM25 и векторный поиск. BGE применяется только для general. Чем больше подвопросов, тем больше возможных расходов.</p>
 </fieldset>
@@ -108,7 +128,7 @@
 <p class="muted">По умолчанию используется только кеш. При включении платных API приложение передаёт вопросы в OpenAI и Amazon Bedrock, возможны расходы. Сохранённые результаты используются повторно. Остановка после текущего пакета.</p>
 <p id="noise-status" role="status"></p>
 <table><thead><tr><th>Вопросы</th><th>Проверено</th><th>Hit@1</th><th>Hit@3</th><th>Hit@5</th><th>Hit@10</th><th>MRR@5</th><th>MRR@10</th><th>Hit@5 к исходным</th><th>Hit@10 к исходным</th></tr></thead><tbody id="noise-summary"></tbody></table>
-<p class="muted">В общем Top-5 и Top-10 подвопросы получают по одному уникальному чанку за круг. Complete@5 per subquery показывает долю вопросов, для которых все эталоны нашлись в объединении первых пяти результатов каждого подвопроса. При трёх подвопросах это до 15 чанков.</p>
+<p class="muted">В общем Top-5 и Top-10 результаты подвопросов объединяются по RRF с k=1. Complete@5 per subquery показывает долю вопросов, для которых все эталоны нашлись в объединении первых пяти результатов каждого подвопроса. При трёх подвопросах это до 15 чанков.</p>
 <p id="noise-coverage-note" class="muted" hidden>Для части старых результатов неизвестно полное покрытие Top-10. В столбце указано, сколько оценок доступно. Для расчёта недостающих нужен повторный поиск.</p>
 </section>
 <section class="panel compare-plot">
@@ -195,6 +215,10 @@
           </fieldset>
           <div id="comparison" hidden>
             <div class="filters">
+              <label>Набор вопросов<select id="stats-dataset"><option value="base">Основной</option><option value="multi">Усложнённый · русский</option><option value="multi_ro">Усложнённый · румынский</option></select></label>
+              <label>Pipeline<select id="stats-pipeline"><option value="standard">Прежний · один вопрос</option><option value="decomposed">Pipeline v2 · румынские подвопросы</option><option value="agentic">Agentic RAG · проверка и повторный поиск</option><option value="agentic_hyde">Agentic + HyDE</option></select></label>
+              <label>Вопрос<select id="stats-question"><option value="">Все вопросы</option></select></label>
+              <p class="muted">Pipeline v2 применяет выбранный метод и режим реранкера к каждому подвопросу; выбранное RRF k используется для гибридного поиска и объединения подвопросов. Oracle использует эталонный тип всего вопроса и недоступен для Agentic RAG. Agentic RAG выполняет дополнительные платные вызовы для проверки и повторного поиска.</p>
               <label>Состав<select id="stats-scope"><option value="">Все вопросы</option><option value="compound">Составные</option><option value="original">Исходные</option></select></label>
           <label>Тип вопроса
                 <select id="stats-kind">
@@ -219,7 +243,10 @@
                 <div id="compare-extra" class="strategies"></div>
               </details>
               <div id="compare-bge" class="actions" hidden>
-                <label>Кандидатов для BGE
+                <label>Реранкер
+                  <select id="compare-reranker"><option value="bge">BGE · локально</option><option value="cohere">Cohere · Bedrock, платно</option><option value="amazon">Amazon Rerank 1.0 · Bedrock</option><option value="qwen">Qwen3 Reranker 0.6B · локально</option><option value="llm">LLM · GPT-6 Luna Bedrock</option></select>
+                </label>
+                <label>Кандидатов для реранкера
                   <select id="compare-depth">
                     <option>10</option><option selected>20</option><option>30</option><option>50</option>
                   </select>
@@ -227,7 +254,7 @@
                 <button id="compare-unload" type="button">Выгрузить BGE из памяти</button>
               </div>
               <p id="compare-bge-status" role="status" class="muted"></p>
-              <p id="compare-router-note" class="muted" hidden>LLM Router применяет BGE только для общих вопросов. Классификация новых вопросов в OpenAI платная.</p>
+              <p id="compare-router-note" class="muted" hidden>LLM Router применяет выбранный реранкер только для общих вопросов. Классификация в OpenAI и запросы Cohere платные.</p>
             </fieldset>
             <fieldset><legend>Модели эмбеддингов и размерность</legend><div id="compare-models" class="strategies"></div></fieldset>
             <p class="muted">BM25 не использует векторы. Для каждого режима BM25 проверяется одна коллекция на стратегию, выбранная по первой отмеченной модели.</p>
@@ -236,13 +263,16 @@
             <p id="compare-count" class="muted"></p>
           </div>
           <fieldset id="rerank-settings">
-            <legend>Локальное ранжирование · BGE v2-m3</legend>
+            <legend>Реранжирование</legend>
             <div class="actions">
+              <label>Реранкер
+                <select id="reranker"><option value="bge">BGE · локально</option><option value="cohere">Cohere · Bedrock, платно</option><option value="amazon">Amazon Rerank 1.0 · Bedrock</option><option value="qwen">Qwen3 Reranker 0.6B · локально</option><option value="llm">LLM · GPT-6 Luna Bedrock</option></select>
+              </label>
               <label>Режим
                 <select id="rerank-mode">
-                  <option value="off">Без BGE</option>
-                  <option value="on">С BGE</option>
-                  <option value="llm">BGE по решению LLM Router</option>
+                  <option value="off">Без реранкера</option>
+                  <option value="on">С реранкером</option>
+                  <option value="llm">Реранкер по решению LLM Router</option>
                 </select>
               </label>
               <label>Кандидатов
@@ -320,9 +350,25 @@
           </div>
           <div id="comparison-charts"></div>
           <div id="statistics-table" class="table-wrap"></div>
+          <details>
+            <summary>Ранги по вопросам без полного покрытия Top-10</summary>
+            <p class="muted">Показаны все эталонные чанки вопросов с Complete@10 = 0. Ранги в ветках следуют порядку подвопросов; прочерк означает отсутствие в сохранённом списке.</p>
+            <button type="button" id="statistics-failures-load">Показать таблицы</button>
+            <div id="statistics-failures-results"></div>
+          </details>
+          <details>
+            <summary>Трассы по вопросу</summary>
+            <label>Вопрос <select id="statistics-trace-question"></select></label>
+            <button type="button" id="statistics-trace-load">Показать трассы</button>
+            <div id="statistics-trace-results"></div>
+          </details>
           <dl class="metric-definitions">
             <dt>Hit@5</dt>
             <dd>Число вопросов, где среди первых пяти результатов есть подходящий чанк.</dd>
+            <dt>Complete@5</dt>
+            <dd>Доля вопросов, для которых первые пять чанков покрывают все размеченные фрагменты ответа.</dd>
+            <dt>Complete@10</dt>
+            <dd>Доля вопросов с полным покрытием в первых десяти чанках. Для старых записей без этой метрики знаменатель может быть меньше числа успешных запросов.</dd>
             <dt>Hit@10</dt>
             <dd>Число вопросов, где среди первых десяти результатов есть подходящий чанк.</dd>
             <dt>MRR@5</dt>

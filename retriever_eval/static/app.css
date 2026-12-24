@@ -203,6 +203,13 @@ th, td { padding: .6rem .4rem; border-bottom: 1px solid var(--border); }
 #gen-results summary { font-weight: 600; line-height: 1.45; }
 #gen-results p { white-space: pre-wrap; line-height: 1.55; }
 #gen-results article { background: var(--paper); padding: .7rem 1rem; margin-top: .5rem; border-radius: .5rem; }
+.generation-radar { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; }
+.generation-radar svg { width: min(240px, 100%); height: auto; flex: none; }
+.radar-grid, .radar-axis { fill: none; stroke: #c8d2db; stroke-width: 1; }
+.radar-fill { fill: rgba(27, 124, 151, .24); stroke: #167990; stroke-width: 2; }
+.radar-point { fill: #167990; }
+.radar-legend { line-height: 1.8; padding-left: 1.5rem; }
+.generation-radar > p { flex-basis: 100%; margin-top: 0; }
 
 .ragas-context { margin-top: 1.5rem; border-top: 1px solid var(--border); padding-top: 1rem; }
 .ragas-context article { background: var(--paper); border: 1px solid var(--border); border-radius: .5rem; padding: .75rem 1rem; margin: .6rem 0; }

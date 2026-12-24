@@ -48,9 +48,10 @@ def collect():
     client = QdrantClient(url="http://127.0.0.1:6333", timeout=15)
     store = QdrantVectorStore(client, COLLECTION)
     version = (os.getenv("OPENAI_CHAT_MODEL") or "gpt-4.1-mini") + ":" + sha256(LEMMA_PROMPT.encode()).hexdigest()
+    from vector_store.stanza_romanian import stanza_cache_version
     config = dict(collection=COLLECTION, model=COHERE_MODEL, dimensions=1536, strategy="paragraph",
                   method="hybrid_stanza_llm", rrf_k=1, depth=20, bge=VERSION, expansion=version,
-                  stanza=os.getenv("STANZA_CACHE_VERSION", "ro-v1"))
+                  stanza=stanza_cache_version())
     try:
         with db.connect() as conn, sqlite3.connect(OUTPUT) as out:
             out.execute("CREATE TABLE IF NOT EXISTS snapshots(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")

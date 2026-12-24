@@ -4,16 +4,19 @@ import json
 from pathlib import Path
 import sqlite3
 import struct
+import unicodedata
+from collections import defaultdict
 from functools import lru_cache
 
 DEFAULT_DB = Path("data/questions.sqlite3")
 DEFAULT_SOURCE = Path("eval/retriever_questions.jsonl")
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=6)
 def _chunk_texts(strategy):
     suffixes = {"paragraph": "", "section": "-section",
-                "section_with_parent": "-section_with_parent", "sliding_window": "-sliding_window"}
+                "section_with_parent": "-section_with_parent", "sliding_window": "-sliding_window",
+                "semantic": "-semantic", "semantic_080": "-semantic-080"}
     if strategy not in suffixes:
         raise ValueError(f"Неизвестная стратегия чанкинга: {strategy}")
     path = Path("parsed") / f"chunks{suffixes[strategy]}.jsonl"
@@ -21,6 +24,45 @@ def _chunk_texts(strategy):
         raise FileNotFoundError(f"Не найден файл чанков: {path}")
     with path.open(encoding="utf-8") as stream:
         return {c["id"]: c["embedding_text"] for c in map(json.loads, stream) if c}
+
+
+def _normalize(text):
+    return " ".join(unicodedata.normalize("NFC", text).casefold().split())
+
+
+@lru_cache(maxsize=1)
+def _semantic_080_records():
+    path = Path("parsed/chunks-semantic-080.jsonl")
+    if not path.is_file():
+        return None
+    by_source = defaultdict(list)
+    with path.open(encoding="utf-8") as stream:
+        for chunk in map(json.loads, stream):
+            meta = chunk["metadata"]
+            by_source[meta["source"]].append(
+                (chunk, set(meta["pages"]), _normalize(chunk["embedding_text"]))
+            )
+    return by_source
+
+
+def _add_semantic_080(cases):
+    records = _semantic_080_records()
+    if records is None:
+        return
+    for case in cases.values():
+        if "semantic_080" in case["expected_chunks"]:
+            continue
+        pages = set(case["expected_pages"])
+        evidence = [_normalize(fragment) for fragment in case["evidence"]]
+        references = []
+        for chunk, chunk_pages, text in records.get(case["expected_document"], ()):
+            if not pages.intersection(chunk_pages):
+                continue
+            ids = [i for i, fragment in enumerate(evidence, 1) if fragment and fragment in text]
+            if ids:
+                references.append({"id": chunk["id"], "pages": chunk["metadata"]["pages"],
+                                   "evidence_ids": ids, "text": chunk["embedding_text"]})
+        case["expected_chunks"]["semantic_080"] = references
 
 
 def _restore_chunk_text(strategy, chunk):
@@ -81,6 +123,7 @@ class QuestionDB:
                     "SELECT * FROM expected_chunks ORDER BY rowid"):
                 reference = dict(json.loads(metadata), id=chunk, evidence_ids=json.loads(evidence))
                 cases[key]["expected_chunks"][strategy].append(_restore_chunk_text(strategy, reference))
+            _add_semantic_080(cases)
             return cases
 
     @staticmethod
