@@ -92,14 +92,20 @@ def main():
     parser.add_argument("--aws-region", help="AWS region for Amazon Bedrock")
     parser.add_argument("--chat-model", default=os.getenv("OPENAI_CHAT_MODEL", "gpt-4.1-mini"))
     parser.add_argument("--decompose", action="store_true",
-                        help="Use LLM splitting, Stanza hybrid search and local BGE per intent")
+                        help="Use the default decomposed hybrid search pipeline")
+    parser.add_argument("--legacy-search", action="store_true",
+                        help="Use the original single-query search pipeline")
+    parser.add_argument("--reranker", choices=("bge", "cohere"), default="bge",
+                        help="Reranker for general subquestions (cohere uses paid Bedrock requests)")
     args = parser.parse_args()
+    if args.decompose and args.legacy_search:
+        parser.error("--decompose and --legacy-search cannot be used together")
     if not args.collection:
         parser.error("set QDRANT_COLLECTION or pass --collection")
     if not os.getenv("OPENAI_API_KEY"):
         parser.error("set OPENAI_API_KEY in the environment or in .env")
 
-    embeddings = None if args.decompose else create_embeddings(
+    embeddings = None if not args.legacy_search else create_embeddings(
         args.embedding_model, aws_region=args.aws_region,
         openai_options={"request_timeout": 30, "max_retries": 0},
     )
@@ -115,7 +121,7 @@ def main():
         )
 
     with ExitStack() as stack:
-        if args.decompose:
+        if not args.legacy_search:
             from .decomposed import make_answer
             directory = stack.enter_context(TemporaryDirectory())
             answer = make_answer(args, chat_model, directory)

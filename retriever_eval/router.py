@@ -27,6 +27,11 @@ Examples: Кыт костэ transferul? → Cât costă transferul?
 Кум пот блока кардул? → Cum pot bloca cardul?
 Keep genuine Russian questions in Russian."""
 _lock = Lock()
+DEFAULT_ROUTER_MODEL = "global.openai.gpt-6-luna"
+
+
+def router_model():
+    return os.getenv("BEDROCK_AGENT_MODEL") or DEFAULT_ROUTER_MODEL
 
 
 class RouterError(Exception):
@@ -36,9 +41,15 @@ class RouterError(Exception):
 def structured_response(questions, model, prompt, schema):
     from openai import OpenAI
 
-    with OpenAI(timeout=45, max_retries=1) as client:
+    region = os.getenv("BEDROCK_REGION") or "eu-north-1"
+    key = os.getenv("BEDROCK_KEY") or os.getenv("AWS_BEARER_TOKEN_BEDROCK")
+    if not key:
+        raise RouterError("Укажите BEDROCK_KEY для Agentic через Bedrock.")
+    client = OpenAI(base_url=f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1",
+                    api_key=key, timeout=45, max_retries=1)
+    with client:
         response = client.chat.completions.create(
-            model=model, temperature=0,
+            model=model, **({"reasoning_effort": "none"} if model.endswith("gpt-6-luna") else {"temperature": 0}),
             messages=[{"role": "system", "content": prompt},
                       {"role": "user", "content": json.dumps(questions, ensure_ascii=False)}],
             response_format={"type": "json_schema", "json_schema": {
@@ -91,7 +102,7 @@ def safe_correction(original, candidate):
 
 
 def route_batch(database, questions, *, normalize=False, cache_only=False):
-    model = os.getenv("OPENAI_ROUTER_MODEL") or os.getenv("OPENAI_CHAT_MODEL") or "gpt-4.1-mini"
+    model = router_model()
     stage = "normalize_router" if normalize else "router"
     prompt = NORMALIZE if normalize else PROMPT
     version = model + ":" + sha256(prompt.encode()).hexdigest()

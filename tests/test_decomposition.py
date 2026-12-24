@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 from retriever_eval.__main__ import grade
 from retriever_eval.database import QuestionDB
-from retriever_eval.decomposition import balanced_merge, grade_parts, plan_batch, validate_plan
+from retriever_eval.decomposition import balanced_merge, grade_parts, plan_batch, rank_parts, rrf_merge, validate_plan
 from retriever_eval.noise import evaluate
 from retriever_eval.router import RouterError
 from retriever_eval.statistics import StatisticsCache
@@ -50,6 +50,11 @@ class SplitTests(TestCase):
         self.assertTrue(result["q"]["metrics"]["complete"])
         self.assertEqual(json.loads(call.call_args.kwargs["messages"][1]["content"]), {"0": self.rows["q"]["noisy"]})
         self.assertEqual([c.kwargs["limit"] for c in self.search.call_args_list], [20, 10])
+        self.assertTrue(all(c.kwargs["bm25_preprocessing"] == "experimental" for c in self.search.call_args_list))
+        with self.db.connect() as conn:
+            settings = json.loads(conn.execute("SELECT settings FROM search_statistics").fetchone()[0])
+        self.assertEqual(settings["merge"], "rrf-v1-k1")
+        self.assertIn("bm25_expansion", settings)
         self.assertEqual([c.args[0] for c in self.search.call_args_list],
                          [p["question"] for p in self.plan["subqueries"]])
         self.rank.rank.assert_called_once_with("Как заблокировать Neon?", hits("z", "a"), 10)
@@ -83,6 +88,84 @@ class SplitTests(TestCase):
         result = balanced_merge([hits("a", "b", "x", "c"), hits("a", "d", "c"), [], hits("d", "e")])
         self.assertEqual([h["chunk"]["id"] for h in result], ["a", "d", "e", "b", "c", "x"])
         self.assertEqual(len(balanced_merge([hits(*range(20))])), 10)
+
+    def test_rrf_merge_rewards_occurrence_in_multiple_branches(self):
+        merged = rrf_merge([hits('a', 'shared', 'shared'), hits('b', 'shared')], rrf_k=1)
+        self.assertEqual([h['chunk']['id'] for h in merged], ['shared', 'a', 'b'])
+        self.assertAlmostEqual(merged[0]['merge_rrf_score'], 2 / 3)
+        self.assertEqual(merged[0]['branch_ranks'], {'1': 2, '2': 2})
+        self.assertEqual([h['chunk']['id'] for h in rrf_merge([hits('x', 'y')], limit=1)], ['x'])
+
+    @patch("retriever_eval.decomposition.structured_response")
+    def test_romanian_plan_and_per_intent_retrieval(self, predict):
+        original = "Сколько стоит обслуживание Gold и Neon?"
+        plan = {"question": "Cât costă administrarea Gold și Neon?", "subqueries": [
+            {"question": "Cât costă administrarea Gold?", "route": "tariff"},
+            {"question": "Cum funcționează Neon?", "route": "general"}]}
+        predict.return_value = {"0": plan}
+        result = plan_batch(self.db, {"q": original}, normalize=True, cache_only=False, romanian=True)["q"]
+        self.assertEqual(result, plan)
+        self.assertIn("Translate the entire", predict.call_args.args[2])
+        self.search.side_effect = [hits("a", "b", "c"), hits("d", "e", "f", "g")]
+        self.rank.rank.return_value = hits("f", "d", "e")
+        ranked = rank_parts(result["subqueries"], self.search, "q", self.rank, 3, bm25_preprocessing="experimental")
+        self.assertEqual([[h['chunk']['id'] for h in row] for row in ranked], [['a', 'b', 'c'], ['f', 'd', 'e']])
+        self.assertEqual([call.kwargs['limit'] for call in self.search.call_args_list], [3, 20])
+        self.assertTrue(all(call.kwargs['bm25_preprocessing'] == 'experimental' for call in self.search.call_args_list))
+        self.rank.rank.assert_called_once_with('Cum funcționează Neon?', hits('d', 'e', 'f', 'g'), 3)
+
+    @patch("retriever_eval.decomposition.structured_response")
+    def test_coordinated_questions_keep_three_distinct_intents(self, predict):
+        original = ("În aplicația bancară, setarea numărului SMS activează OTP, "
+                    "schimbarea lui modifică numărul OTP și cum se actualizează?")
+        parts = [
+            {"question": "Setarea numărului SMS în aplicația bancară activează SMS OTP?", "route": "general"},
+            {"question": "Schimbarea numărului SMS în aplicația bancară modifică numărul OTP?", "route": "general"},
+            {"question": "Cum se actualizează numărul OTP pentru aplicația bancară?", "route": "general"},
+        ]
+        predict.return_value = {"0": {"question": original, "subqueries": parts}}
+        result = plan_batch(self.db, {"q": original}, normalize=True, cache_only=False, romanian=True)["q"]
+        self.assertEqual(result["subqueries"], parts)
+        prompt = predict.call_args.args[2]
+        self.assertIn("several coordinated clauses", prompt)
+        self.assertIn("do not invent new questions", prompt)
+
+    def test_per_intent_search_uses_selected_chunk_strategy(self):
+        self.search.return_value = hits('a')
+        rank_parts([{'question': 'q', 'route': 'tariff'}], self.search, 'q', self.rank, 3,
+                   strategy='section_with_parent', rrf_k=37)
+        self.assertEqual(self.search.call_args.args[1], 'section_with_parent')
+        self.assertEqual(self.search.call_args.kwargs['rrf_k'], 37)
+
+    def test_single_named_product_is_preserved_in_each_subquery(self):
+        original = 'Google Pay: câte tranzacții sunt vizibile și cum sunt afișate?'
+        plan = {'question': original, 'subqueries': [
+            {'question': 'Câte tranzacții sunt vizibile în aplicație?', 'route': 'general'},
+            {'question': 'Cum sunt afișate tranzacțiile Google Pay?', 'route': 'general'}]}
+        result = validate_plan(original, plan, True)
+        self.assertEqual(result['subqueries'][0]['question'], 'Google Pay · Câte tranzacții sunt vizibile în aplicație?')
+        self.assertEqual(result['subqueries'][1]['question'], 'Cum sunt afișate tranzacțiile Google Pay?')
+
+    def test_multiple_named_products_are_not_assigned_to_other_subqueries(self):
+        original = 'Compară Apple Pay și Google Pay'
+        plan = {'question': original, 'subqueries': [
+            {'question': 'Cum funcționează Apple Pay?', 'route': 'general'},
+            {'question': 'Cum funcționează Google Pay?', 'route': 'general'}]}
+        result = validate_plan(original, plan, True)
+        self.assertEqual(result['subqueries'][0]['question'], 'Cum funcționează Apple Pay?')
+        self.assertEqual(result['subqueries'][1]['question'], 'Cum funcționează Google Pay?')
+
+    def test_reranker_modes_preserve_requested_behavior(self):
+        parts = [{'question': 'general', 'route': 'general'}, {'question': 'tariff', 'route': 'tariff'}]
+        self.search.return_value = hits('a')
+        self.rank.rank.return_value = hits('a')
+        for mode, kind, expected in [('off', 'text', 0), ('on', 'text', 2),
+                                     ('llm', 'text', 1), ('oracle', 'tariff', 0),
+                                     ('oracle', 'text', 2)]:
+            with self.subTest(mode=mode, kind=kind):
+                self.rank.rank.reset_mock()
+                rank_parts(parts, self.search, 'q', self.rank, 10, rerank_mode=mode, oracle_kind=kind)
+                self.assertEqual(self.rank.rank.call_count, expected)
 
     @patch("retriever_eval.decomposition.structured_response")
     def test_invalid_output_is_not_saved(self, predict):
@@ -130,3 +213,10 @@ class SplitTests(TestCase):
         self.assertEqual([s.chunk_id for s in context.sources], ["a", "c"])
         self.assertIn("See [1]", context.text)
         self.assertIn("[2] c", context.text)
+
+    def test_grouped_context_can_include_six_per_part(self):
+        from retrieval.context import grouped_context
+        group = [{"chunk": {"id": str(i), "embedding_text": str(i),
+                            "metadata": {"source": "doc", "pages": [1]}}} for i in range(6)]
+        context = grouped_context([{"question": "q"}], [group], max_chunks_per_part=6)
+        self.assertEqual(len(context.sources), 6)

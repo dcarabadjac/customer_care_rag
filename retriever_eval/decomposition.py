@@ -5,7 +5,7 @@ import os
 import re
 from threading import Lock
 
-from .router import PROMPT, RouterError, structured_response
+from .router import PROMPT, RouterError, router_model, structured_response
 
 MAX_PARTS = 5
 _LOCK = Lock()
@@ -18,6 +18,11 @@ tier if each requires a different lookup. Keep qualifiers, lists of currencies
 for one rate table, and constraints together. Do not invent missing information.
 For each subquery repeat all relevant shared context: bank, service, card, package,
 category, location, amount, currency, thresholds, negation and conditions.
+Each subquery must be understandable without the original question: replace
+references such as "the application", "the card" or "the service" with the
+specific product or object named in the original where relevant. For example,
+when splitting a question about Google Pay transaction history, include "Google Pay"
+in the history subquery. Do not attach one product to another product's subquery.
 Preserve numbers and codes exactly. Do not add answers or facts. Avoid duplicate
 subqueries. For a single intent return exactly one copy of the whole query.
 Classify EACH subquery independently AFTER splitting. A procedure and a fee in
@@ -29,6 +34,33 @@ with diacritics. Preserve product names and all financial terms."""
 _RAW = """Copy the whole input verbatim. Do not correct spelling, translate, transliterate
 or normalize the subqueries. Reuse the original wording and abbreviations, only
 moving or repeating shared terms as needed to make each part self-contained."""
+_ROMANIAN = """Correct noise, typos, shorthand and mixed scripts. Translate the entire
+question and every subquery into natural Romanian with diacritics. Preserve the
+original intent, product names, identifiers, negations, numbers, currencies and
+conditions. Do not invent or answer anything. Translate the whole question before
+splitting it. All subquestions must be in Romanian, self-contained and use the
+same meaning as the original. Identify every independently answerable question,
+including several coordinated clauses within one sentence or a single question
+mark. Distinguish activation, effects of a change, and the procedure for changing
+something when the user asks each of them. Write a separate subquestion for each
+such requested fact even when they concern the same product or setting. Repeat
+the relevant shared product, action and condition in each subquestion. Do not
+assume that an action described in the context is also the method or location
+for a different action; preserve uncertainty about how or where it is performed.
+Do not split a single requested fact from its necessary qualifiers, thresholds, list of
+currencies, or alternative conditions; do not invent new questions. When there
+are more than five requested facts, combine closely related ones without omitting
+any. Before returning, check that every requested fact is represented.
+For example: "Dacă un client schimbă dispozitivul pentru aplicația bancară,
+se activează automat accesul, rămâne activ dispozitivul vechi și cum se
+înregistrează cel nou?" should produce three questions: whether access activates
+automatically after changing devices; whether the old device remains active after
+the change; and how to register the new device. Keep the banking application and
+device-change context in each. These are questions, not statements of fact.
+Split a comparison of Gold and Neon into separate
+questions for Gold and Neon, retaining the shared category and operation. If Gold
+and Neon are packages within the General category, retain those roles: do not
+call Gold or Neon categories or turn General into a package."""
 _PART = {"type": "object", "additionalProperties": False, "required": ["question", "route"],
          "properties": {"question": {"type": "string"},
                         "route": {"type": "string", "enum": ["tariff", "general"]}}}
@@ -42,6 +74,11 @@ _SERVICES = (
     (re.compile(r"\b3[ -]?(?:d[ -]?secure|ds|дс)\b", re.I), "3DS"),
     (re.compile(r"\bp2p\b", re.I), "P2P"),
 )
+
+# Restore a single explicitly named product when a split part drops it. Do not
+# guess which product applies when the original compares multiple products.
+_PRODUCTS = tuple(re.compile(r"\b" + re.escape(name).replace(r"\ ", r"\s+") + r"\b", re.I)
+                  for name in ("Google Pay", "Apple Pay", "Garmin Pay", "Priority Pass", "MICB Mobile Banking"))
 
 
 def protected(text):
@@ -73,6 +110,7 @@ def validate_plan(original, plan, normalize):
         if not pattern.search(question):
             question = f"{name} · {question}"
     seen = set()
+    products = [match.group() for pattern in _PRODUCTS for match in [pattern.search(question)] if match]
     for part in parts:
         text = question if len(parts) == 1 else part["question"].strip()
         if not text or len(text) > 2 * len(original) + 80:
@@ -80,6 +118,8 @@ def validate_plan(original, plan, normalize):
         for pattern, name in headings:
             if not pattern.search(text):
                 text = f"{name} · {text}"
+        if len(products) == 1 and not re.search(re.escape(products[0]), text, re.I):
+            text = f"{products[0]} · {text}"
         key = " ".join(text.casefold().split())
         if key in seen:
             raise ValueError("Повторяющийся подвопрос")
@@ -91,10 +131,15 @@ def validate_plan(original, plan, normalize):
     return {"question": question, "subqueries": parts}
 
 
-def plan_batch(database, inputs, *, normalize, cache_only, errors=None):
-    model = os.getenv("OPENAI_ROUTER_MODEL") or os.getenv("OPENAI_CHAT_MODEL") or "gpt-4.1-mini"
-    prompt = _INSTRUCTIONS + (_CORRECT if normalize else _RAW)
-    stage = "normalize_decompose_router" if normalize else "decompose_router"
+def plan_batch(database, inputs, *, normalize, cache_only, errors=None, romanian=False):
+    model = router_model()
+    prompt = _INSTRUCTIONS + (_ROMANIAN if romanian else _CORRECT if normalize else _RAW)
+    stage = "romanian_decompose_router" if romanian else "normalize_decompose_router" if normalize else "decompose_router"
+    return _plan_batch(database, inputs, model=model, prompt=prompt, stage=stage,
+                       normalize=normalize or romanian, cache_only=cache_only, errors=errors)
+
+
+def _plan_batch(database, inputs, *, model, prompt, stage, normalize, cache_only, errors=None):
     version = model + ":" + sha256(prompt.encode()).hexdigest()
     plans = {}
     with _LOCK, database.connect() as db:
@@ -151,20 +196,57 @@ def balanced_merge(lists, limit=10):
     return list(selected.values())
 
 
-def rank_parts(parts, search, key, reranker, limit):
-    search.prefetch_embeddings([p["question"] for p in parts], [key] * len(parts))
+def rrf_merge(lists, limit=10, rrf_k=1):
+    """Fuse branch rankings; a chunk contributes at most once per branch."""
+    if rrf_k < 0:
+        raise ValueError("rrf_k must not be negative")
+    merged = {}
+    for branch_index, ranking in enumerate(lists):
+        seen = set()
+        for rank, hit in enumerate(ranking, 1):
+            cid = hit["chunk"]["id"]
+            if cid in seen:
+                continue
+            seen.add(cid)
+            if cid not in merged:
+                merged[cid] = {**hit, "merge_rrf_score": 0.0, "branch_ranks": {}}
+            merged[cid]["merge_rrf_score"] += 1 / (rrf_k + rank)
+            merged[cid]["branch_ranks"][str(branch_index + 1)] = rank
+    return sorted(merged.values(), key=lambda hit: -hit["merge_rrf_score"])[:limit]
+
+
+def rank_parts(parts, search, key, reranker, limit, *, bm25_preprocessing="current", traces=None, strategy="paragraph", method="hybrid_stanza_llm", rerank_mode="llm", candidate_limit=20, oracle_kind=None, rrf_k=1, hyde=False):
+    vector_questions = [p["question"] for p in parts]
+    if hyde and not method.startswith("bm25"):
+        from .hyde import hypothetical
+        vector_questions = [hypothetical(search.database, key, p["question"]) for p in parts]
+    if not method.startswith("bm25"):
+        search.prefetch_embeddings(vector_questions, [key] * len(parts))
     rankings = []
-    for part in parts:
+    for part, vector_question in zip(parts, vector_questions, strict=True):
         text = part["question"]
-        use_bge = part["route"] == "general"
-        hits = search(text, "paragraph", "hybrid_stanza_llm", question_id=key,
-                      limit=20 if use_bge else limit, rrf_k=1)
-        rankings.append(reranker.rank(text, hits, limit) if use_bge else hits[:limit])
+        use_bge = (rerank_mode == "on" or (rerank_mode == "llm" and part["route"] == "general")
+                   or (rerank_mode == "oracle" and oracle_kind != "tariff"))
+        options = {"bm25_preprocessing": bm25_preprocessing} if bm25_preprocessing != "current" and method in ("hybrid_stanza_llm", "bm25_stanza_llm") else {}
+        trace = {} if traces is not None else None
+        if trace is not None:
+            options["trace"] = trace
+        if hyde and not method.startswith("bm25"):
+            options["vector_question"] = vector_question
+            if trace is not None:
+                trace["hyde"] = vector_question
+        hits = search(text, strategy, method, question_id=key,
+                      limit=candidate_limit if use_bge else limit, rrf_k=rrf_k, **options)
+        result = reranker.rank(text, hits, limit) if use_bge else hits[:limit]
+        rankings.append(result)
+        if traces is not None:
+            traces.append({**trace, "question": text, "route": part["route"],
+                           "reranker_applied": use_bge, "final": result})
     return rankings
 
 
 def grade_parts(case, strategy, rankings, grade):
-    metrics = grade(case, strategy, balanced_merge(rankings))
+    metrics = grade(case, strategy, rrf_merge(rankings, rrf_k=1))
     # Evidence is labelled for the original question, not individual intents.
     groups = [ranking[:5] for ranking in rankings]
     covered = set()
@@ -192,13 +274,15 @@ def evaluate_plans(cases, inputs, mode, search, statistics, reranker, grade, *, 
         base = statistics.key(search.qdrant_url, search.collections[strategy], strategy, method,
                               search.embedding_model, search.dimensions, 1, depth)
         fingerprint = sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()
-        settings = json.dumps(dict(json.loads(base), decomposition=mode, merge="quota-v1",
+        from .test_bm25_expansion import EXPERIMENT_PROMPT
+        settings = json.dumps(dict(json.loads(base), decomposition=mode, merge="rrf-v1-k1",
+                                   bm25_expansion=sha256(EXPERIMENT_PROMPT.encode()).hexdigest(),
                                    plan_hash=fingerprint), sort_keys=True)
         metrics = statistics.read(settings)[0].get(key)
         if metrics is None:
             if cache_only:
                 continue
-            rankings = rank_parts(parts, search, key, reranker, 10)
+            rankings = rank_parts(parts, search, key, reranker, 10, bm25_preprocessing="experimental")
             metrics = grade_parts(cases[key], strategy, rankings, grade)
             statistics.save(settings, key, metrics)
         results[key] = dict(plan, metrics=metrics)

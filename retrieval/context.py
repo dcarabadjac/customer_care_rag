@@ -45,13 +45,13 @@ def build_context(hits: Sequence[SearchHit], *, max_chars: int) -> BuiltContext:
 
 
 
-def grouped_context(parts, rankings, *, max_chars=8000):
+def grouped_context(parts, rankings, *, max_chars=8000, max_chunks_per_part=5):
     """Group passages by intent, sharing citation labels across branches."""
     sections, sources, labels = [], [], {}
     for part, hits in zip(parts, rankings, strict=True):
         lines = [f"Subquestion {len(sections) + 1}: {part['question']}"]
         remaining = max_chars
-        for hit in hits[:5]:
+        for hit in hits[:max_chunks_per_part]:
             chunk = hit["chunk"]
             cid = chunk["id"]
             if cid in labels:

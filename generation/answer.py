@@ -34,7 +34,8 @@ def generate_answer(
                 "system",
                 "Answer using only the supplied context. Cite supporting passages "
                 "using their labels, such as [1]. If the context does not contain "
-                "the answer, say that there is insufficient information.",
+                "the answer, say that there is insufficient information. Answer in "
+                "the language of the user's question.",
             ),
             (
                 "human",
