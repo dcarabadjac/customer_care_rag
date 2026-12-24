@@ -1560,6 +1560,7 @@ function setupGeneration(cases) {
       ["Context Recall@" + k, retrieval?.context_recall],
       ["Faithfulness", generation.faithfulness],
       ["Answer Relevancy", generation.relevancy],
+      ["Factual Correctness", generation.factual_correctness],
     ];
     const wrapper = node("div", null, "generation-radar");
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -1572,7 +1573,7 @@ function setupGeneration(cases) {
       svg.append(el);
     }
     const point = (i, value) => {
-      const angle = -Math.PI / 2 + i * Math.PI / 2;
+      const angle = -Math.PI / 2 + i * 2 * Math.PI / metrics.length;
       return [120 + 90 * value * Math.cos(angle), 120 + 90 * value * Math.sin(angle)];
     };
     for (const level of [.25, .5, .75, 1]) {
@@ -1593,7 +1594,7 @@ function setupGeneration(cases) {
     const legend = node("ol", null, "radar-legend");
     for (const [name, value] of metrics) legend.append(node("li", name + " · " + fmt(value)));
     wrapper.append(svg, legend);
-    if (metrics.some(([, value]) => !Number.isFinite(value))) wrapper.append(node("p", "Для построения четырёхугольника нужны все четыре оценки. Прочерк означает, что оценки нет в кеше.", "muted"));
+    if (metrics.some(([, value]) => !Number.isFinite(value))) wrapper.append(node("p", "Для построения пятиугольника нужны все пять оценок. Прочерк означает, что оценки нет в кеше.", "muted"));
     return wrapper;
   }
   function display(c, result, results) {
@@ -1632,7 +1633,8 @@ function setupGeneration(cases) {
       const values = items.map(item => item.byK[k]?.[group]?.[key]).filter(Number.isFinite);
       return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
     };
-    const generation = {faithfulness: mean("scores", "faithfulness"), relevancy: mean("scores", "relevancy")};
+    const generation = {faithfulness: mean("scores", "faithfulness"), relevancy: mean("scores", "relevancy"),
+      factual_correctness: mean("scores", "factual_correctness")};
     const retrieval = {context_precision: mean("retrievalScores", "context_precision"), context_recall: mean("retrievalScores", "context_recall")};
     get("chart").replaceChildren(metricChart(generation, retrieval, k));
   }
