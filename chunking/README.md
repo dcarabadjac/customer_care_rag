@@ -64,3 +64,50 @@ write_chunks_jsonl(chunks, "parsed/chunks-section.jsonl")
 ```
 
 [Ноутбук 02](../notebooks/02_test_chunking.ipynb) строит три выгрузки, показывает чанки одной страницы рядом и проверяет, что тарифные и табличные записи совпадают. Эмбеддинги и качество поиска проверяются на следующих этапах RAG.
+
+## Semantic chunking
+
+Стратегия `semantic` разбивает текст на предложения и вычисляет косинусное
+сходство соседних embeddings локальной моделью multilingual-e5-small.
+При сходстве ниже порога начинается новый чанк, если накоплено хотя бы
+четверть лимита размера. Лимит размера также создаёт границу. Таблицы и
+тарифы сохраняются в прежнем формате.
+
+Чанки semantic не пересекают границы глав верхнего уровня. Короткий заголовок
+главы добавляется к продолжениям, чтобы у них сохранялся родительский контекст.
+
+Скачать закреплённую модель и экспортировать чанки
+
+```bash
+./scripts/download_semantic_model.sh
+.venv/bin/python -m chunking --strategy semantic --semantic-threshold 0.78
+```
+
+Предпросмотр с интерактивным графиком и настройкой порога
+
+```bash
+.venv/bin/python -m chunking.semantic_preview --source SMS-notificari --page 3 \\
+  --output parsed/semantic-preview.html --chart parsed/semantic-similarity.png
+```
+
+Можно передать `--text-file файл.txt`. Порог 0.78 — начальная настройка,
+которую стоит подобрать на документах пилота. Изменение порога в HTML
+пересчитывает границы в браузере. Для экспорта передайте выбранное значение
+через `--semantic-threshold`. Индексация и разметка эталонов для новой
+стратегии выполняются отдельно.
+
+Кандидат для сравнения с порогом 0.8:
+
+```bash
+.venv/bin/python -m chunking --strategy semantic --semantic-threshold 0.8 \
+  --output parsed/chunks-semantic-080.jsonl
+.venv/bin/python -m indexing --input parsed/chunks-semantic-080.jsonl \
+  --embedding-model eu.cohere.embed-v4:0 --dimensions 1536 --aws-region eu-north-1 \
+  --collection chunks_semantic_080_bedrock_cohere_v4 --qdrant-url http://127.0.0.1:6333
+.venv/bin/python -m indexing.stanza_bm25 \
+  --collection chunks_semantic_080_bedrock_cohere_v4 --qdrant-url http://127.0.0.1:6333
+```
+
+Для коллекций меньше 10 000 точек Qdrant по умолчанию оставляет HNSW
+непостроенным. Чтобы построить его сразу, установите
+`optimizer_config.indexing_threshold=1` для коллекции через Qdrant API.

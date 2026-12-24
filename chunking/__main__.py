@@ -37,9 +37,12 @@ def main() -> int:
     parser.add_argument("--strategy", choices=TEXT_STRATEGIES, default="paragraph")
     parser.add_argument("--max-chars", type=int, default=1200)
     parser.add_argument("--overlap-chars", type=int, default=200)
+    parser.add_argument("--semantic-threshold", type=float, default=0.78)
     args = parser.parse_args()
     try:
         validate_text_options(args.strategy, args.max_chars, args.overlap_chars)
+        if not -1 <= args.semantic_threshold <= 1:
+            raise ValueError("semantic-threshold должен быть от -1 до 1.")
     except ValueError as error:
         parser.error(str(error))
     output = args.output
@@ -62,7 +65,7 @@ def main() -> int:
             document_count += 1
             result = prepare_chunks(
                 document, strategy=args.strategy,
-                max_chars=args.max_chars, overlap_chars=args.overlap_chars,
+                max_chars=args.max_chars, overlap_chars=args.overlap_chars, semantic_threshold=args.semantic_threshold,
             )
             inherited = set(document.tariffs.warnings)
             parser_warnings.extend((document.source, warning) for warning in dict.fromkeys(document.tariffs.warnings))

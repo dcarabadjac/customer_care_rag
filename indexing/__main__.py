@@ -7,13 +7,14 @@ from dotenv import load_dotenv
 from qdrant_client import QdrantClient
 
 from embedding import EmbeddingConfig
-from embedding.providers import DEFAULT_MODEL, MODELS, create_embeddings
+from embedding.providers import DEFAULT_MODEL, MODELS, LOCAL_E5_MODEL, Model, create_embeddings
 from vector_store.qdrant import QdrantVectorStore
 
 from .build import build_index
 
 
-MODEL_DIMENSIONS = {model_id: model.dimensions for model_id, model in MODELS.items()}
+INDEX_MODELS = {**MODELS, LOCAL_E5_MODEL: Model("Local E5", 384, "local_e5_small", "e5")}
+MODEL_DIMENSIONS = {model_id: model.dimensions for model_id, model in INDEX_MODELS.items()}
 
 
 def main() -> None:
@@ -34,7 +35,7 @@ def main() -> None:
     if args.batch_size <= 0:
         parser.error("--batch-size must be positive")
 
-    settings = MODELS[args.embedding_model]
+    settings = INDEX_MODELS[args.embedding_model]
     dimensions = settings.dimensions if args.dimensions is None else args.dimensions
     if dimensions not in settings.supported_dimensions:
         parser.error(f"{args.embedding_model} supports dimensions {settings.supported_dimensions}")

@@ -1,0 +1,62 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Семантический чанкинг</title>
+<style>
+body{font:16px system-ui,sans-serif;max-width:1100px;margin:32px auto;padding:0 18px;color:#17243a;background:#f5f7fb}
+h1{margin-bottom:6px} .card{background:white;border:1px solid #dce3ec;border-radius:14px;padding:20px;margin:16px 0}
+small,.muted{color:#53647b} svg{width:100%;display:block} input{width:min(420px,65%);vertical-align:middle}
+.chunk{border-left:4px solid #4263cc;padding:8px 16px;margin:14px 0;background:white;border-radius:6px}
+.sentence{padding:7px;border-radius:5px}.sentence:target{background:#fff0c2}
+.legend{display:flex;gap:18px;flex-wrap:wrap}.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px}
+</style>
+<h1>Семантический чанкинг</h1><p id="title" class="muted"></p>
+<div class="card"><label>Порог сходства <strong id="value"></strong> <input id="threshold" type="range" min="-1" max="1" step="0.01"></label>
+<p class="muted">При сходстве ниже порога начинается новый чанк, если накоплено достаточно текста. Лимит размера также создаёт границу.</p>
+<div class="legend"><span><i class="dot" style="background:#4263cc"></i>Сходство</span>
+<span><i class="dot" style="background:#dc3545"></i>Семантическая граница</span>
+<span><i class="dot" style="background:#d18419"></i>Лимит размера</span></div>
+<svg id="chart" viewBox="0 0 1000 330" role="img" aria-label="Сходство соседних предложений"></svg>
+<p id="summary"></p><small>Нажмите на точку графика, чтобы перейти к следующему предложению.</small></div>
+<h2>Полученные чанки</h2><div id="chunks"></div>
+<script type="application/json" id="data">{"sentences": ["BC „Moldindconbank” S.A. Condiţiile de prestare a Serviciului „SMS-notificări” și a altor mesaje de notificare 3.", "Descrierea generală a Serviciului “SMS-Notificări” și altor mesaje de notificare 3.1.", "Banca oferă Clientului posibilitate de utilizare a Serviciului „SMS-notificări”, a altor mesaje de notificare precum și de beneficierea funcţionalității acestora.", "3.2.", "Banca oferă Clientului posibilitatea de utilizare a mesajelor SMS OTP, doar în cazul în care numărul de telefon mobil al clientului este comunicat la perfectarea Chestionarului pentru client – persoană fizică la ghișeu.", "3.3.", "Costul prestării Serviciului “SMS-Notificări”, se compune din: - Taxa de pachet (Taxa de abonare, Taxa de modificare a condițiilor, Taxa lunară de deservire, Taxa de reactivare a serviciului); - Taxa mesaj supra pachet, etc. 3.4.", "Pachetele de Mesaje SMS-notificări disponibile în cadrul Serviciului “SMS-Notificări”, şi taxele aferente utilizării Serviciului sunt stabilite în Tarifele și Limitele privind deservirea cardurilor bancare emise de BC “Moldindconbank” S.A.; 3.5.", "În cazul în care abonatul/clientul deține mai multe conturi de card, utilizarea Serviciului “SMS-Notificări” și a altor mesaje de notificare se efectuează doar la un singur număr de telefon.", "3.6.", "Serviciul „SMS-Notificări” este disponibil pentru numerele de telefon gestionate de operatorii de telefonie mobilă Moldcell (Î.M. Moldcell S.A.), Orange (Orange Moldova S.A.) și Unite (Moldtelecom S.A.), precum și pentru numerele de telefon internaționale din țările: România, Italia, Germania, Marea Britanie, Spania, Portugalia, Franța, Grecia, Cehia, Irlanda, Belgia, Olanda, Suedia, Norvegia, Finlanda, Danemarca,Polonia și Bulgaria.", "3.7.", "Notificările Push aferent primirii notificărilor în timp real despre tanzacțiile efectuate, cu condiția să existe o conexiune la internet se va efectua in conformitate cu Instrucțiunea de utilizare a sistemului “MICB Mobile Banking”.", "4.", "Securitatea Serviciului “SMS-Notificări” și a altor mesaje de notificare 4.1.", "Clientul este obligat să asigure confidenţialitatea informației obținute din mesajul SMS OTP și să ia măsuri rezonabile de protejare şi să nu admită utilizarea acestuia de către terţe persoane; 4.2.", "În cazul în care mesajul SMS OTP este compromis, sau există suspecții că acesta este compromis, Clientul trebuie: 4.2.1. să solicite Băncii, prin contactarea Direcției suport 24/24, blocarea cardului; 4.2.2. să modifice numărul de telefon prin intermediul bancomatului Băncii, in cazul în care abonatul deţine un alt număr de telefon; 4.2.3. să solicite Băncii modificarea numărului de telefon utilizat în calitate de Număr de telefon OTP prin actualizarea chestionarului la una dintre subdiviziunile Băncii.", "5.", "Abonarea la Serviciul “SMS-Notificări” 5.1.", "Abonarea la serviciu poate fi înregistrată pentru: 5.1.1.", "Deţinătorul principal (titularul contului de card) – pentru Contul de card/Card.", "Se efectuează cu utilizarea Cardului principal (emis pe numele titularului contului) sau rechizitelor acestuia.", "Pentru acest tip de abonare, în adresa Deţinătorul principal Banca va transmite atât Mesaje SMS-notificări referitoare la Contul de card, cât şi Mesaje SMS-notificări referitoare la toate Cardurile legate de acest cont (inclusiv cele emise pe numele Utilizatorilor autorizaţi).", "5.1.2.", "Utilizatorul autorizat (Deţinătorul Cardului secundar) – pentru Cardul secundar, cu utilizarea căruia sau rechizitelor căruia a fost efectuată Abonarea."], "scores": [0.9296334981918335, 0.893510639667511, 0.7600693702697754, 0.7783899903297424, 0.7635191082954407, 0.8011190295219421, 0.9075847268104553, 0.8980540037155151, 0.765252947807312, 0.7541059255599976, 0.7567844390869141, 0.7821708917617798, 0.7717362642288208, 0.8528665900230408, 0.9128463864326477, 0.9015377759933472, 0.7799241542816162, 0.872234046459198, 0.9320552349090576, 0.861383855342865, 0.9228440523147583, 0.8891650438308716, 0.7869495153427124, 0.7798396944999695], "title": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf · стр. 3", "threshold": 0.78, "maxChars": 1200}</script>
+<script>
+const d=JSON.parse(document.getElementById('data').textContent);
+const byId=id=>document.getElementById(id);
+byId('title').textContent=d.title+' · максимум '+d.maxChars+' символов';
+const slider=byId('threshold');slider.value=d.threshold;
+const ns='http://www.w3.org/2000/svg';
+function el(tag,attrs={},text){const n=document.createElementNS(ns,tag);
+for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;return n;}
+function draw(){
+const threshold=Number(slider.value);byId('value').textContent=threshold.toFixed(2);
+const boundaries=new Map();let size=0;
+d.sentences.forEach((s,i)=>{
+if(i && size){const reason=size+1+s.length>d.maxChars?'size':
+(size>=Math.max(1,Math.floor(d.maxChars/4))&&d.scores[i-1]<threshold?'semantic':null);
+if(reason){boundaries.set(i,reason);size=0;}}
+size+=s.length+(size?1:0);
+});
+const svg=byId('chart');svg.replaceChildren();
+const lo=Math.min(0.5,...d.scores,threshold), hi=1;
+const x=i=>65+(i-1)*900/Math.max(1,d.scores.length-1);
+const y=v=>275-(v-lo)*245/(hi-lo||1);
+for(let j=0;j<=5;j++){const v=lo+(hi-lo)*j/5, yy=y(v);
+svg.append(el('line',{x1:65,x2:965,y1:yy,y2:yy,stroke:'#e1e6ef'}));
+svg.append(el('text',{x:55,y:yy+5,'text-anchor':'end',fill:'#53647b','font-size':13},v.toFixed(2)));}
+svg.append(el('line',{x1:65,x2:965,y1:y(threshold),y2:y(threshold),stroke:'#8491a5','stroke-dasharray':'5 5'}));
+for(const [i,reason] of boundaries){svg.append(el('line',{x1:x(i),x2:x(i),y1:20,y2:275,
+stroke:reason==='semantic'?'#dc3545':'#d18419','stroke-width':2,'stroke-dasharray':'4 3'}));}
+svg.append(el('polyline',{points:d.scores.map((s,j)=>x(j+1)+','+y(s)).join(' '),fill:'none',stroke:'#4263cc','stroke-width':2}));
+d.scores.forEach((s,j)=>{const i=j+1;const dot=el('circle',{cx:x(i),cy:y(s),r:4.5,fill:boundaries.get(i)==='semantic'?'#dc3545':boundaries.has(i)?'#d18419':'#4263cc',tabindex:0});
+dot.append(el('title',{},'Предложения '+i+'–'+(i+1)+' · '+s.toFixed(4)));
+dot.addEventListener('click',()=>{location.hash='sentence-'+i});svg.append(dot);
+if(d.scores.length<=35||i%5===0)svg.append(el('text',{x:x(i),y:295,'text-anchor':'middle',fill:'#53647b','font-size':11},i));});
+svg.append(el('text',{x:515,y:322,'text-anchor':'middle',fill:'#53647b','font-size':13},'Пара соседних предложений'));
+const root=byId('chunks');root.replaceChildren();let section=null,n=0;
+d.sentences.forEach((s,i)=>{if(!section||boundaries.has(i)){section=document.createElement('div');section.className='chunk';root.append(section);
+const h=document.createElement('strong');h.textContent='Чанк '+(++n)+(boundaries.has(i)?' · '+(boundaries.get(i)==='semantic'?'смена темы':'лимит размера')+' · '+d.scores[i-1].toFixed(3):'');section.append(h);}
+const p=document.createElement('div');p.className='sentence';p.id='sentence-'+(i+1);p.textContent=(i+1)+'. '+s;section.append(p);});
+byId('summary').textContent=d.sentences.length+' предложений · '+n+' чанков · '+boundaries.size+' границ';
+}
+slider.addEventListener('input',draw);draw();
+</script></html>

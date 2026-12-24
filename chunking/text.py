@@ -5,7 +5,7 @@ from collections.abc import Iterable, Iterator
 from textwrap import wrap
 
 SECTION_STRATEGIES = ("section", "section_with_parent")
-TEXT_STRATEGIES = ("paragraph", "sliding_window", *SECTION_STRATEGIES)
+TEXT_STRATEGIES = ("paragraph", "sliding_window", "semantic", *SECTION_STRATEGIES)
 SECTION_START = re.compile(r"^\s*(?:\d+(?:\.\d+)*[.)]?|[IVXLCDM]+\.)\s+\D", re.IGNORECASE)
 
 NUMBERED_HEADING = re.compile(r"^(\d+(?:\.\d+)*)([.)]?)(?:\s+(\D.*))?$")
@@ -171,8 +171,11 @@ def validate_text_options(strategy: str, max_chars: int, overlap_chars: int) -> 
         raise ValueError("Для sliding_window требуется 0 <= overlap_chars < max_chars.")
 
 
-def text_parts(text: str, strategy: str, max_chars: int, overlap_chars: int) -> Iterator[str]:
-    if strategy == "sliding_window":
+def text_parts(text: str, strategy: str, max_chars: int, overlap_chars: int, semantic_threshold=0.78) -> Iterator[str]:
+    if strategy == "semantic":
+        from .semantic import semantic_parts
+        yield from semantic_parts(text, max_chars, semantic_threshold)
+    elif strategy == "sliding_window":
         yield from _sliding_window(text, max_chars, overlap_chars)
     elif strategy in SECTION_STRATEGIES:
         for part, _ in section_page_parts(

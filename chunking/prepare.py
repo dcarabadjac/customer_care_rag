@@ -155,13 +155,20 @@ def prepare_chunks(
     strategy: str = "paragraph",
     max_chars: int = 1200,
     overlap_chars: int = 200,
+    semantic_threshold: float = 0.78,
 ) -> ChunkResult:
     """Apply one text strategy while keeping table and tariff chunks fixed."""
     validate_text_options(strategy, max_chars, overlap_chars)
     text_settings = (strategy, max_chars, overlap_chars if strategy == "sliding_window" else 0)
+    if strategy == "semantic":
+        from .semantic import MODEL, REVISION
+        if not -1 <= semantic_threshold <= 1:
+            raise ValueError("semantic_threshold должен быть от -1 до 1.")
+        text_settings = (*text_settings, MODEL, REVISION, semantic_threshold, "v1")
     warnings = list(document.tariffs.warnings)
     chunks = []
     section_pages = []
+    semantic_heading = None
     for item in document.pages:
         page = item.page
         body = page.body_text
@@ -171,12 +178,20 @@ def prepare_chunks(
             warnings.append(f"Стр. {page.number}: текст вне таблиц недоступен.")
         if strategy in SECTION_STRATEGIES:
             section_pages.append((page.number, body or ""))
+        elif strategy == "semantic":
+            from .semantic import semantic_page_parts
+            parts, semantic_heading = semantic_page_parts(
+                body or "", max_chars, semantic_threshold, semantic_heading,
+            )
+            for index, text in enumerate(parts):
+                chunks.append(_chunk(document.source, "text", (page.number, index, text_settings), text,
+                                     [page.number], strategy=strategy))
         else:
-            for index, text in enumerate(text_parts(body or "", strategy, max_chars, overlap_chars)):
+            for index, text in enumerate(text_parts(body or "", strategy, max_chars, overlap_chars, semantic_threshold)):
                 chunks.append(_chunk(document.source, "text", (page.number, index, text_settings), text,
                                      [page.number], strategy=strategy))
         if page.note_block and page.note_block.heading and page.note_block.preamble:
-            for index, text in enumerate(text_parts(page.note_block.preamble.text, strategy, max_chars, overlap_chars)):
+            for index, text in enumerate(text_parts(page.note_block.preamble.text, strategy, max_chars, overlap_chars, semantic_threshold)):
                 chunks.append(_chunk(document.source, "text", (page.number, "tariff_rules", index, text_settings),
                                      text, [page.number], role="tariff_rules", strategy=strategy))
     if strategy in SECTION_STRATEGIES:
