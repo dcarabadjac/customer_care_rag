@@ -98,7 +98,7 @@ class QdrantVectorStore:
             return []
         return self._search_text(normalized, field=NORMALIZED_TEXT, limit=limit, k=k, b=b)
 
-    def backfill_stanza_index(self) -> int:
+    def backfill_stanza_index(self, *, refresh=False) -> int:
         from .stanza_romanian import stanza_lemma_text
 
         offset = None
@@ -114,7 +114,7 @@ class QdrantVectorStore:
                 original = payload.get("embedding_text")
                 if not isinstance(original, str):
                     raise ValueError(f"Point {point.id!r} has no embedding_text payload")
-                if STANZA_TEXT in payload:
+                if STANZA_TEXT in payload and not refresh:
                     continue
                 value = stanza_lemma_text(original)
                 operations.append(models.SetPayloadOperation(

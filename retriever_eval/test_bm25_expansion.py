@@ -11,19 +11,23 @@ from .__main__ import lemmas
 EXPERIMENT_PROMPT = """Generate additional Romanian search terms for a BM25 search in banking
 documents. The original question is retained separately.
 
-Identify the specific service or operation, its object, and any stated
-product, category, channel, currency, amount or time period.
+Translate the specific concepts explicitly present in the question into Romanian.
+Prefer exact contextual synonyms and same-root or inflected word forms that
+preserve the same meaning. Apart from the clearly marked retrieval hints below,
+do not add related but different services or operations, prerequisites,
+consequences, broader or narrower concepts. In particular, account
+opening is not a synonym of account administration. If unsure, omit the term.
+Keep product and category names exactly as stated. Only associate a name with a
+role such as package or category when the question makes the role clear.
+Otherwise return the name alone, without guessing its role.
 
-Return:
-- The Romanian term for the specific service or operation and its object.
-- Up to two contextually equivalent banking terms for that concept.
-- Useful word forms that may appear in documents.
-- All product and category names exactly as stated. Only associate a name with
-  a role such as package or category when the question makes the role clear.
-  Otherwise return the name alone, without guessing its role.
-
-Add a term only if it could help locate information that answers the
-question. Do not add a broader concept when the specific concept is known.
+Add a few targeted terminology variants that banking documents may use for the
+same requested concept, including alternate names, noun/verb forms and spelling
+variants. For a mobile-device protection question, antivirus / anti-virus can be
+used as a search term without asserting it is required. For fees debited from an
+account, search also for achitare taxe din contul de card. For an airport lounge,
+include salon VIP and VIP-salon. These are retrieval hints, not facts or answers;
+apply each only when its context is present. Avoid unrelated products or services.
 
 Do not add customer types, channels, currencies, periods, conditions,
 products or services that are not stated or clearly implied.

@@ -16,6 +16,7 @@ def main():
     targets.add_argument('--collection', action='append')
     targets.add_argument('--all', action='store_true', help='Process all collections in Qdrant')
     parser.add_argument('--dry-run', action='store_true', help='List collections without modifying them')
+    parser.add_argument('--refresh', action='store_true', help='Recompute existing Stanza text payloads')
     args = parser.parse_args()
     client = QdrantClient(url=args.qdrant_url, timeout=60)
     try:
@@ -28,7 +29,7 @@ def main():
             if args.dry_run:
                 continue
             try:
-                updated = QdrantVectorStore(client, name).backfill_stanza_index()
+                updated = QdrantVectorStore(client, name).backfill_stanza_index(refresh=args.refresh)
             except Exception as exc:
                 if not args.all:
                     raise

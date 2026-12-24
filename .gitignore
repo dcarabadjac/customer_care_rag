@@ -18,3 +18,6 @@ dist/
 /data/multi_evidence.sqlite3*
 
 /data/multi_evidence_pilot.sqlite3*
+
+/data/cohere_rerank_comparison.json
+/data/cohere_rerank_comparison.tmp

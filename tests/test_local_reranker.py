@@ -1,9 +1,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from retrieval.reranker import LocalReranker, RerankError
+from retrieval.reranker import CohereReranker, LocalReranker, RerankError
 from retriever_eval.database import QuestionDB
 from retriever_eval.statistics import StatisticsCache
 
@@ -47,3 +47,16 @@ class LocalRerankerTests(TestCase):
         settings = ("local", "collection", "section", "hybrid", "model", 1536, 1)
         self.assertEqual(cache.key(*settings), cache.key(*settings, 0))
         self.assertEqual(len({cache.key(*settings, n) for n in (0, 10, 20, 30, 50)}), 5)
+        self.assertNotEqual(cache.key(*settings, 20), cache.key(*settings, 20, CohereReranker.version))
+
+    @patch.dict('os.environ', {'BEDROCK_KEY': 'test-key'})
+    @patch('requests.post')
+    def test_cohere_ranks_and_validates_results(self, post):
+        post.return_value.json.return_value = {'results': [{'index': 1, 'relevance_score': 0.9}]}
+        result = CohereReranker().rank('question', hits('first', 'second'), 1)
+        self.assertEqual(result[0]['original_rank'], 2)
+        self.assertEqual(post.call_args.kwargs['json']['documents'], ['first', 'second'])
+        self.assertEqual(post.call_args.kwargs['headers']['Authorization'], 'Bearer test-key')
+        post.return_value.json.return_value = {'results': [{'index': 3, 'relevance_score': 0.9}]}
+        with self.assertRaises(RerankError):
+            CohereReranker().rank('question', hits('first', 'second'), 1)

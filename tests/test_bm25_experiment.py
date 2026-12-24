@@ -5,12 +5,15 @@ from retriever_eval.ragas_quality import snapshot_fingerprint
 
 
 class ExperimentTest(unittest.TestCase):
-    def test_cache_keys_keep_current_results(self):
+    def test_cache_keys_include_current_prompt_version(self):
         from hashlib import sha256
         import json
         q, config = "пример", ["collection"]
         legacy = sha256(json.dumps([q, config], sort_keys=True).encode()).hexdigest()
-        self.assertEqual(snapshot_fingerprint(q, config, "current"), legacy)
+        current = snapshot_fingerprint(q, config, "current")
+        self.assertNotEqual(current, legacy)
+        with patch('retriever_eval.query_expansion.LEMMA_PROMPT', 'changed prompt'):
+            self.assertNotEqual(snapshot_fingerprint(q, config, "current"), current)
         self.assertNotEqual(snapshot_fingerprint(q, config, "experimental"), legacy)
 
     def test_original_used_for_embedding(self):
