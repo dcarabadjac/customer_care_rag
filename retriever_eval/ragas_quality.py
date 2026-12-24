@@ -7,6 +7,7 @@ import os
 import sqlite3
 from pathlib import Path
 from functools import lru_cache
+from .judge import judge_model, judge_key, judge_client, judge_llm
 
 DB = Path("data/retriever_quality.sqlite3")
 NAMES = ("context_precision", "context_recall", "context_entity_recall")
@@ -243,13 +244,13 @@ def evaluate(key, k, selected, online=False, *, dataset="base", cases=None, sear
         payload, reference, status = json.loads(row[0]), row[1], row[2]
         sample = dict(user_input=payload["user_input"], reference=reference,
                       retrieved_contexts=payload["retrieved_contexts"][:k])
-        model = os.getenv("RAGAS_JUDGE_MODEL") or "gpt-6-luna"
-        signature = sha256(json.dumps([sample, model, "ragas-0.4.4"], sort_keys=True).encode()).hexdigest()
+        model = judge_model()
+        signature = sha256(json.dumps([sample, model, "ragas-0.4.4", os.getenv("BEDROCK_REGION") or "eu-north-1"], sort_keys=True).encode()).hexdigest()
         scores = dict(conn.execute("SELECT metric,value FROM ragas_retrieval_scores WHERE fingerprint=?", (signature,)))
         missing = [name for name in selected if name not in scores]
         if online and missing:
-            if not os.getenv("OPENAI_API_KEY"):
-                return dict(scores=scores, reference=reference, status=status, error="Не задан OPENAI_API_KEY.")
+            if not judge_key(model):
+                return dict(scores=scores, reference=reference, status=status, error="Не задан ключ для судьи RAGAS.")
             try:
                 for name in missing:
                     value = asyncio.run(score(name, sample, model))
@@ -268,11 +269,9 @@ def evaluate(key, k, selected, online=False, *, dataset="base", cases=None, sear
 
 async def score(name, sample, model):
     os.environ["RAGAS_DO_NOT_TRACK"] = "true"
-    from openai import AsyncOpenAI
-    from ragas.llms import llm_factory
     from ragas.metrics.collections import ContextPrecisionWithReference, ContextRecall, ContextEntityRecall
-    async with AsyncOpenAI(timeout=60, max_retries=1) as client:
-        llm = llm_factory(model, client=client)
+    async with judge_client(model) as client:
+        llm = judge_llm(model, client)
         cls = dict(context_precision=ContextPrecisionWithReference, context_recall=ContextRecall,
                    context_entity_recall=ContextEntityRecall)[name]
         args = dict(sample)
@@ -385,8 +384,8 @@ def evaluate_multi(key, k, selected, online, cases, search, reranker, preprocess
     else:
         selected_contexts = contexts[:k]
     sample = dict(user_input=case["question"], reference=case["reference"], retrieved_contexts=selected_contexts)
-    judge = os.getenv("RAGAS_JUDGE_MODEL") or "gpt-6-luna"
-    cache_input = [sample, judge, "ragas-0.4.4"]
+    judge = judge_model()
+    cache_input = [sample, judge, "ragas-0.4.4", os.getenv("BEDROCK_REGION") or "eu-north-1"]
     if pipeline in ("decomposed", "agentic", "agentic_hyde"):
         cache_input.append(fingerprint)
     elif reranker_name == "cohere":

@@ -9,11 +9,14 @@ from threading import Lock
 from types import SimpleNamespace
 
 from retrieval.context import build_context
+from .judge import judge_model, judge_key
+from .generation_judge import generation_judge_model, generation_judge_llm, is_claude
+from embedding.providers import COHERE_MODEL
 from .router import route_batch
 
 LOCK = Lock()
-EMBEDDING = "text-embedding-3-small"
-GENERATION_MODEL = "gpt-6-luna"
+EMBEDDING = COHERE_MODEL
+GENERATION_MODEL = "global.openai.gpt-6-luna"
 
 
 def reference_for(case, *, base=False):
@@ -82,6 +85,16 @@ def v2_context(case, search, strategy, reranker_name, k=10):
 
 def generate(question, context, model, aws_region=None):
     from generation import generate_answer
+    if ".openai." in model:
+        from langchain_openai import ChatOpenAI
+        key = os.getenv("BEDROCK_KEY") or os.getenv("AWS_BEARER_TOKEN_BEDROCK")
+        if not key:
+            raise ValueError("Укажите BEDROCK_KEY или AWS_BEARER_TOKEN_BEDROCK.")
+        region = os.getenv("BEDROCK_REGION") or "eu-north-1"
+        llm = ChatOpenAI(model=model, api_key=key,
+                         base_url=f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1",
+                         reasoning_effort="none", timeout=120, max_retries=1)
+        return generate_answer(question, context, llm).text
     if not model.startswith(("anthropic.", "eu.anthropic.", "us.anthropic.", "global.anthropic.")):
         from langchain_openai import ChatOpenAI
         return generate_answer(question, context, ChatOpenAI(model=model, timeout=60, max_retries=1)).text
@@ -113,11 +126,11 @@ def generate(question, context, model, aws_region=None):
 def evaluate_generation(case, source, search, reranker, *, online=False, strategy="paragraph", reranker_name="bge", k=10, base_reference=False):
     if source not in ("gold", "retrieved", "v2"):
         raise ValueError("Invalid context source")
-    model = os.getenv("GENERATION_OPENAI_MODEL") or GENERATION_MODEL
+    model = os.getenv("GENERATION_BEDROCK_MODEL") or os.getenv("GENERATION_OPENAI_MODEL") or GENERATION_MODEL
     aws_region = getattr(search, "aws_region", None)
     if not isinstance(aws_region, str) or not aws_region:
         aws_region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
-    judge = os.getenv("RAGAS_JUDGE_MODEL") or "gpt-6-luna"
+    judge = generation_judge_model()
     reference = reference_for(case, base=base_reference)
     reference_hash = sha256(reference.encode()).hexdigest() if reference else None
     v2 = None
@@ -129,12 +142,14 @@ def evaluate_generation(case, source, search, reranker, *, online=False, strateg
             v2 = v2_context(case, search, strategy, reranker_name, k)
         except ValueError as exc:
             return dict(model=model, judge=judge, scores={}, error=str(exc))
-    signature = [1, source, case["question"], model, judge, EMBEDDING, "ragas-0.4.4",
+    signature = [1, source, case["question"], model, judge, EMBEDDING, 1536, "search_query", "ragas-0.4.4",
                  case["expected_chunks"]["paragraph"] if source == "gold" else
                  ([strategy, reranker_name, v2[2], v2[1], f"top{k}-max8000-v1"] if source == "v2" else
                   [search.collections["paragraph"], search.embedding_model, search.dimensions,
                    search.qdrant_url, os.getenv("OPENAI_ROUTER_MODEL")])]
-    signature.append(aws_region or "eu-north-1")
+    if ".openai." in model:
+        aws_region = os.getenv("BEDROCK_REGION") or "eu-north-1"
+    signature.extend([aws_region or "eu-north-1", os.getenv("BEDROCK_REGION") or "eu-north-1"])
     fingerprint = sha256(json.dumps(signature, sort_keys=True).encode()).hexdigest()
     db = search.database
     key = (case["id"], fingerprint)
@@ -150,7 +165,19 @@ def evaluate_generation(case, source, search, reranker, *, online=False, strateg
                 question_id TEXT, fingerprint TEXT, result TEXT NOT NULL,
                 PRIMARY KEY(question_id, fingerprint))""")
             row = conn.execute("SELECT result FROM generation_eval WHERE question_id=? AND fingerprint=?", key).fetchone()
+            previous = None
+            if not row and judge != judge_model():
+                old_signature = signature.copy()
+                old_signature[4] = judge_model()
+                old_fingerprint = sha256(json.dumps(old_signature, sort_keys=True).encode()).hexdigest()
+                previous = conn.execute("SELECT result FROM generation_eval WHERE question_id=? AND fingerprint=?",
+                                        (case["id"], old_fingerprint)).fetchone()
         result = json.loads(row[0]) if row else dict(model=model, judge=judge, scores={})
+        if previous:
+            old = json.loads(previous[0])
+            for field in ("answer", "passages", "route"):
+                if field in old:
+                    result[field] = old[field]
         if result.get("factual_reference_hash") != reference_hash or not reference:
             result["scores"].pop("factual_correctness", None)
             result.pop("factual_reference_hash", None)
@@ -163,8 +190,8 @@ def evaluate_generation(case, source, search, reranker, *, online=False, strateg
             return result
         stage = "Подготовка RAGAS"
         try:
-            if not os.getenv("OPENAI_API_KEY"):
-                return dict(result, error="Не задан OPENAI_API_KEY.")
+            if not judge_key("global.openai.gpt-6-luna" if is_claude(judge) else judge):
+                return dict(result, error="Не задан ключ для судьи RAGAS.")
             os.environ["RAGAS_DO_NOT_TRACK"] = "true"
             from ragas.metrics.collections import Faithfulness, AnswerRelevancy, FactualCorrectness
             if "answer" not in result:
@@ -180,22 +207,20 @@ def evaluate_generation(case, source, search, reranker, *, online=False, strateg
             asyncio.run(score(case["question"], result, save, Faithfulness, AnswerRelevancy,
                               FactualCorrectness, reference, reference_hash))
         except Exception as exc:
+            if type(exc).__name__ == "IncompleteOutputException":
+                return dict(result, error=f"{stage} — ответ судьи обрезан. Увеличьте RAGAS_JUDGE_MAX_TOKENS и повторите оценку.")
             return dict(result, error=f"{stage} — {type(exc).__name__}. Проверьте настройки и доступность моделей.")
         return result
 
 
 async def score(question, result, save, faithfulness, relevancy, factual_correctness, reference, reference_hash):
-    from openai import AsyncOpenAI
-    from ragas.embeddings.openai_provider import OpenAIEmbeddings
-    from ragas.llms import llm_factory
+    from .relevancy_embeddings import BedrockRelevancyEmbeddings
 
-    async with AsyncOpenAI(timeout=60, max_retries=1) as client:
-        llm = llm_factory(result["judge"], client=client)
+    async with generation_judge_llm(result["judge"]) as llm:
         metrics = {
             "faithfulness": (faithfulness(llm=llm), {"retrieved_contexts": [
                 p["text"] for p in result["passages"]]}),
-            "relevancy": (relevancy(llm=llm, embeddings=OpenAIEmbeddings(
-                client=client, model=EMBEDDING)), {}),
+            "relevancy": (relevancy(llm=llm, embeddings=BedrockRelevancyEmbeddings()), {}),
         }
         for name, (metric, extra) in metrics.items():
             if name in result["scores"]:

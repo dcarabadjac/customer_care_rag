@@ -27,7 +27,7 @@ class GenerationTest(TestCase):
             self.assertEqual(bool(result.get("passages")), source == "gold")
         self.search.assert_not_called()
 
-    @patch.dict(os.environ, OPENAI_API_KEY="offline")
+    @patch.dict(os.environ, OPENAI_API_KEY="offline", BEDROCK_KEY="offline")
     @patch("retriever_eval.generation_eval.generate", return_value="One [1]")
     def test_factual_score_reuses_answer_and_invalidates_changed_reference(self, generate):
         self.case['reference'] = 'One.'
@@ -49,7 +49,7 @@ class GenerationTest(TestCase):
         self.assertEqual(calls, ['One.', 'A changed answer.'])
         generate.assert_called_once()
 
-    @patch.dict(os.environ, OPENAI_API_KEY="offline")
+    @patch.dict(os.environ, OPENAI_API_KEY="offline", BEDROCK_KEY="offline")
     def test_factual_judge_receives_response_and_reference(self):
         result = {'judge': 'judge', 'answer': 'One.', 'passages': [],
                   'scores': {'faithfulness': 1.0, 'relevancy': 1.0}}
@@ -76,6 +76,19 @@ class GenerationTest(TestCase):
         invoke.return_value["stop_reason"] = "max_tokens"
         with self.assertRaisesRegex(ValueError, "обрезан"):
             generate("How many?", context, "eu.anthropic.claude-sonnet-4-6")
+
+    @patch("langchain_openai.ChatOpenAI")
+    @patch.dict(os.environ, BEDROCK_KEY="offline", BEDROCK_REGION="eu-north-1")
+    def test_luna_uses_bedrock(self, chat):
+        from langchain_core.messages import AIMessage
+        from langchain_core.runnables import RunnableLambda
+        from retrieval.context import BuiltContext, ContextSource
+        context = BuiltContext("[1] One.", (ContextSource("[1]", "p", "doc", (1,)),))
+        chat.return_value = RunnableLambda(lambda prompt: AIMessage(content="One [1]"))
+        self.assertEqual(generate("How many?", context, "global.openai.gpt-6-luna"), "One [1]")
+        self.assertEqual(chat.call_args.kwargs["base_url"],
+                         "https://bedrock-runtime.eu-north-1.amazonaws.com/openai/v1")
+        self.assertEqual(chat.call_args.kwargs["api_key"], "offline")
 
     @patch("langchain_openai.ChatOpenAI")
     def test_luna_receives_grounded_prompt(self, chat):
@@ -124,7 +137,7 @@ class GenerationTest(TestCase):
         self.assertNotIn("answer", result)
         result5 = evaluate_generation(self.case, "v2", self.search, None, k=5)
         self.assertEqual(len(result5["passages"]), 5)
-        with patch.dict(os.environ, OPENAI_API_KEY="offline"), \
+        with patch.dict(os.environ, OPENAI_API_KEY="offline", BEDROCK_KEY="offline"), \
              patch("retriever_eval.generation_eval.generate", side_effect=["Five", "Ten"]), \
              patch("retriever_eval.generation_eval.score", new_callable=AsyncMock):
             self.assertEqual(evaluate_generation(self.case, "v2", self.search, None, k=5, online=True)["answer"], "Five")
@@ -135,10 +148,10 @@ class GenerationTest(TestCase):
             db.execute("UPDATE ragas_retrieval_snapshots SET payload=?", (json.dumps(["mismatch"]),))
         self.assertIn("не совпадает", evaluate_generation(self.case, "v2", self.search, None)["error"])
 
-    @patch.dict(os.environ, OPENAI_API_KEY="offline", RAGAS_DO_NOT_TRACK="true")
+    @patch.dict(os.environ, OPENAI_API_KEY="offline", BEDROCK_KEY="offline", RAGAS_DO_NOT_TRACK="true",
+                RAGAS_GENERATION_JUDGE_MODEL="global.openai.gpt-6-luna")
     @patch("retriever_eval.generation_eval.generate", return_value="One [1]")
     def test_ragas_with_local_responses(self, generate):
-        from ragas.embeddings.openai_provider import OpenAIEmbeddings
         from ragas.llms import llm_factory
         from openai import AsyncOpenAI
         llm = llm_factory("gpt-4.1-mini", client=AsyncOpenAI(api_key="offline"))
@@ -150,10 +163,12 @@ class GenerationTest(TestCase):
                 return schema(statements=[dict(statement="One.", reason="Direct", verdict=1)])
             return schema(question="How many?", noncommittal=0)
 
+        provider = Mock()
+        provider.embed_query.return_value = [1., 0.]
+        provider.embed_queries.return_value = [[1., 0.]] * 3
         with patch("ragas.llms.llm_factory", return_value=llm), \
              patch.object(llm, "agenerate", side_effect=predict), \
-             patch.object(OpenAIEmbeddings, "aembed_text", AsyncMock(return_value=[1., 0.])), \
-             patch.object(OpenAIEmbeddings, "aembed_texts", AsyncMock(return_value=[[1., 0.]] * 3)):
+             patch("retriever_eval.relevancy_embeddings.create_embeddings", return_value=provider):
             result = evaluate_generation(self.case, "gold", self.search, None, online=True)
             self.assertNotIn("error", result)
             self.assertEqual(result["scores"], {"faithfulness": 1., "relevancy": 1.})
