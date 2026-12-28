@@ -21,16 +21,13 @@ def is_claude(model):
 
 class BedrockClaudeJudge(InstructorBaseRagasLLM):
     def __init__(self, model):
-        import boto3
-        from botocore.config import Config
+        from embedding.providers import BedrockRuntime
 
         self.model = model
         self.limit = int(os.getenv("RAGAS_JUDGE_MAX_TOKENS") or "8192")
         if self.limit < 1:
             raise ValueError("RAGAS_JUDGE_MAX_TOKENS должен быть положительным.")
-        self.client = boto3.Session().client(
-            "bedrock-runtime", region_name=os.getenv("BEDROCK_REGION") or "eu-north-1",
-            config=Config(connect_timeout=5, read_timeout=120, retries={"mode": "standard", "total_max_attempts": 3}))
+        self.client = BedrockRuntime(os.getenv("BEDROCK_REGION") or "eu-north-1")
 
     def generate(self, prompt, response_model):
         from embedding.providers import invoke_bedrock
@@ -60,11 +57,7 @@ class BedrockClaudeJudge(InstructorBaseRagasLLM):
 @asynccontextmanager
 async def generation_judge_llm(model):
     if is_claude(model):
-        judge = BedrockClaudeJudge(model)
-        try:
-            yield judge
-        finally:
-            judge.client.close()
+        yield BedrockClaudeJudge(model)
     else:
         async with judge_client(model) as client:
             yield judge_llm(model, client)

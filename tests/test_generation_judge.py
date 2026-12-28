@@ -16,9 +16,8 @@ class GenerationJudgeTest(TestCase):
     def test_default(self):
         self.assertEqual(generation_judge_model(), "eu.anthropic.claude-sonnet-4-6")
 
-    @patch("boto3.Session")
     @patch("embedding.providers.invoke_bedrock")
-    def test_structured_verdict_and_retry(self, invoke, session):
+    def test_structured_verdict_and_retry(self, invoke):
         invoke.side_effect = [
             {"content": [{"type": "text", "text": "invalid"}]},
             {"content": [{"type": "text", "text": '{"supported":true}'}]},

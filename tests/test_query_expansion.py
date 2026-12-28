@@ -7,15 +7,13 @@ from retriever_eval.query_expansion import _expand, expand_question
 
 class QueryExpansionTests(TestCase):
     def test_llm_receives_only_question_and_caches_result(self):
-        model = Mock()
-        model.invoke.return_value.content = 'Reemiterea cardului; reemitere'
         _expand.cache_clear()
-        with patch('langchain_openai.ChatOpenAI', return_value=model):
+        with patch('retriever_eval.query_expansion.expand_text', return_value='Reemiterea cardului; reemitere') as model:
             first = expand_question('Cum reemit cardul?')
             second = expand_question('Cum reemit cardul?')
         self.assertEqual(first, second)
-        model.invoke.assert_called_once()
-        self.assertEqual(model.invoke.call_args.args[0][1], ('human', 'Cum reemit cardul?'))
+        model.assert_called_once()
+        self.assertEqual(model.call_args.args[1], 'Cum reemit cardul?')
         _expand.cache_clear()
 
     def test_search_uses_only_expanded_query(self):

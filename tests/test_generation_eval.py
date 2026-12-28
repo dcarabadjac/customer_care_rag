@@ -27,15 +27,107 @@ class GenerationTest(TestCase):
             self.assertEqual(bool(result.get("passages")), source == "gold")
         self.search.assert_not_called()
 
+    @patch("retriever_eval.generation_eval.generate", return_value="One [1]")
+    @patch("retriever_eval.generation_eval.judge_key")
+    def test_generate_only_saves_without_judge_or_metrics(self, judge_key, generate):
+        with patch("retriever_eval.generation_eval.score", new_callable=AsyncMock) as scoring:
+            result = evaluate_generation(self.case, "gold", self.search, None,
+                                         online=True, generate_only=True)
+            self.assertEqual(result["answer"], "One [1]")
+            self.assertEqual(result["scores"], {})
+            self.assertTrue(result["passages"])
+            judge_key.assert_not_called()
+            scoring.assert_not_awaited()
+            cached = evaluate_generation(self.case, "gold", self.search, None)
+            self.assertEqual(cached["answer"], result["answer"])
+            judge_key.return_value = "configured"
+            evaluate_generation(self.case, "gold", self.search, None, online=True)
+            scoring.assert_awaited_once()
+            generate.assert_called_once()
+
+    def test_provider_error_detail_hides_raw_message(self):
+        from requests import Response, HTTPError
+        from retriever_eval.generation_eval import provider_error_detail
+        response = Response()
+        response.status_code = 403
+        response.headers["x-amzn-errortype"] = "AccessDeniedException"
+        response._content = b'{"message":"data retention requires aws_review; private text"}'
+        detail = provider_error_detail(HTTPError(response=response))
+        self.assertIn("403 AccessDeniedException", detail)
+        self.assertIn("Data Retention", detail)
+        self.assertNotIn("private text", detail)
+
+    @patch.dict(os.environ, BEDROCK_KEY="offline")
+    @patch("retriever_eval.generation_eval.generate", return_value="One [1]")
+    def test_switching_judge_reuses_answer(self, generate):
+        async def fake_score(question, result, save, *args):
+            result["scores"].update(faithfulness=1., relevancy=1.)
+            save()
+        luna = "global.openai.gpt-6-luna"
+        sonnet = "eu.anthropic.claude-sonnet-4-6"
+        with patch("retriever_eval.generation_eval.score", side_effect=fake_score):
+            first = evaluate_generation(self.case, "gold", self.search, None, online=True,
+                                        generator_model=luna, judge_model=luna)
+            second = evaluate_generation(self.case, "gold", self.search, None, online=True,
+                                         generator_model=luna, judge_model=sonnet)
+        self.assertEqual(first["answer"], second["answer"])
+        self.assertEqual(second["judge"], sonnet)
+        generate.assert_called_once()
+
+    def test_rejects_unknown_models(self):
+        with self.assertRaises(ValueError):
+            evaluate_generation(self.case, "gold", self.search, None, generator_model="unknown")
+        with self.assertRaises(ValueError):
+            evaluate_generation(self.case, "gold", self.search, None, judge_model="unknown")
+
+    @patch("retriever_eval.generation_eval.generate", return_value="One [1]")
+    def test_claude_prompt_variants_have_separate_cache(self, generate):
+        from retriever_eval.generation_eval import CLAUDE_STRICT_INSTRUCTIONS
+        model = "eu.anthropic.claude-sonnet-4-6"
+        options = dict(generator_model=model, online=True, generate_only=True)
+        standard = evaluate_generation(self.case, "gold", self.search, None, **options)
+        strict = evaluate_generation(self.case, "gold", self.search, None, prompt_variant="strict", **options)
+        cached = evaluate_generation(self.case, "gold", self.search, None, generator_model=model,
+                                     prompt_variant="strict")
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(generate.call_args.kwargs["system_instructions"], CLAUDE_STRICT_INSTRUCTIONS)
+        self.assertNotIn("prompt_variant", standard)
+        self.assertEqual(strict["prompt_variant"], "strict")
+        self.assertEqual(cached["answer"], strict["answer"])
+        with self.assertRaisesRegex(ValueError, "только для Claude"):
+            evaluate_generation(self.case, "gold", self.search, None,
+                                generator_model="global.openai.gpt-6.3-astra", prompt_variant="strict")
+
+    @patch("retriever_eval.generation_eval.generate", return_value="One [1]")
+    def test_luna_strict_prompt_has_separate_cache(self, generate):
+        from retriever_eval.generation_eval import CLAUDE_STRICT_INSTRUCTIONS
+        model = "global.openai.gpt-6-luna"
+        options = dict(generator_model=model, online=True, generate_only=True)
+        evaluate_generation(self.case, "gold", self.search, None, **options)
+        strict = evaluate_generation(self.case, "gold", self.search, None, prompt_variant="strict", **options)
+        evaluate_generation(self.case, "gold", self.search, None, generator_model=model, prompt_variant="strict")
+        self.assertEqual(generate.call_count, 2)
+        self.assertEqual(generate.call_args.kwargs["system_instructions"], CLAUDE_STRICT_INSTRUCTIONS)
+        self.assertEqual(strict["prompt_variant"], "strict")
+
+    def test_expensive_models_selectable(self):
+        from retriever_eval.generation_models import generator_model, selected_judge
+        for model in ("global.openai.gpt-6.3-astra", "global.anthropic.claude-opus-5-6"):
+            self.assertEqual(generator_model(model), model)
+            self.assertEqual(selected_judge(model), model)
+
     @patch.dict(os.environ, OPENAI_API_KEY="offline", BEDROCK_KEY="offline")
     @patch("retriever_eval.generation_eval.generate", return_value="One [1]")
     def test_factual_score_reuses_answer_and_invalidates_changed_reference(self, generate):
         self.case['reference'] = 'One.'
         calls = []
-        async def fake_score(question, result, save, faithfulness, relevancy, factual, reference, reference_hash):
+        async def fake_score(question, result, save, faithfulness, reference, reference_hash):
             calls.append(reference)
-            result['scores'].update(faithfulness=1.0, relevancy=0.8, factual_correctness=0.7)
+            result['scores'].update(faithfulness=1.0, relevancy=0.8, factual_correctness=0.7,
+                                    factual_precision=0.6, factual_recall=0.9)
             result['factual_reference_hash'] = reference_hash
+            result['factual_judge_version'] = 'direct-factual-v2'
+            result['relevancy_judge_version'] = 'direct-relevancy-v2'
             save()
         with patch('retriever_eval.generation_eval.score', side_effect=fake_score):
             first = evaluate_generation(self.case, 'gold', self.search, None, online=True)
@@ -52,25 +144,29 @@ class GenerationTest(TestCase):
     @patch.dict(os.environ, OPENAI_API_KEY="offline", BEDROCK_KEY="offline")
     def test_factual_judge_receives_response_and_reference(self):
         result = {'judge': 'judge', 'answer': 'One.', 'passages': [],
-                  'scores': {'faithfulness': 1.0, 'relevancy': 1.0}}
-        evaluator = Mock()
-        evaluator.ascore = AsyncMock(return_value=Mock(value=0.75))
-        factory = Mock(return_value=evaluator)
-        with patch('ragas.llms.llm_factory', return_value=Mock()):
-            asyncio.run(score('Question?', result, Mock(), Mock(), Mock(), factory, 'Reference.', 'hash'))
-        evaluator.ascore.assert_awaited_once_with(response='One.', reference='Reference.')
+                  'scores': {'faithfulness': 1.0, 'relevancy': 1.0},
+                  'relevancy_judge_version': 'direct-relevancy-v2'}
+        judgment = dict(f1=0.75, precision=0.6, recall=1.0)
+        with patch('ragas.llms.llm_factory', return_value=Mock()), \
+             patch('retriever_eval.generation_eval.judge_facts', new_callable=AsyncMock,
+                   return_value=judgment) as judge:
+            asyncio.run(score('Question?', result, Mock(), Mock(), 'Reference.', 'hash'))
+        judge.assert_awaited_once()
+        self.assertEqual(judge.await_args.args[1:], ('Question?', 'One.', 'Reference.', []))
         self.assertEqual(result['scores']['factual_correctness'], 0.75)
+        self.assertEqual(result['scores']['factual_precision'], 0.6)
+        self.assertEqual(result['scores']['factual_recall'], 1.0)
         self.assertEqual(result['factual_reference_hash'], 'hash')
 
     @patch("embedding.providers.invoke_bedrock")
-    @patch("boto3.Session")
-    def test_claude_receives_grounded_prompt(self, session, invoke):
+    def test_claude_receives_grounded_prompt(self, invoke):
         from retrieval.context import BuiltContext, ContextSource
         context = BuiltContext("[1] One.", (ContextSource("[1]", "p", "doc", (1,)),))
         invoke.return_value = {"content": [{"type": "text", "text": "One [1]"}], "stop_reason": "end_turn"}
         self.assertEqual(generate("How many?", context, "eu.anthropic.claude-sonnet-4-6"), "One [1]")
         payload = invoke.call_args.args[2]
         self.assertIn("only the supplied context", payload["system"])
+        self.assertIn("Answer the specific question directly and concisely", payload["system"])
         self.assertIn("[1] One.", payload["messages"][0]["content"])
         self.assertIn("How many?", payload["messages"][0]["content"])
         invoke.return_value["stop_reason"] = "max_tokens"
@@ -119,7 +215,7 @@ class GenerationTest(TestCase):
     @patch("retriever_eval.ragas_quality.retrieval_config", return_value=[])
     def test_v2_uses_saved_merged_top10_and_rejects_mismatch(self, config, fingerprint):
         from retriever_eval.decomposition import rrf_merge
-        hits = [{"chunk": {"id": str(i), "embedding_text": f"Passage {i}",
+        hits = [{"chunk": {"id": str(i), "embedding_text": f"Passage {i}" + " x" * 500,
                            "metadata": {"source": "doc", "pages": [1]}}} for i in range(12)]
         trace = {"pipeline": "decomposed", "branches": [{"final": hits}]}
         contexts = [h["chunk"]["embedding_text"] for h in rrf_merge([hits], limit=12, rrf_k=1)]
@@ -130,6 +226,7 @@ class GenerationTest(TestCase):
             db.execute("INSERT INTO ragas_retrieval_traces (question_id,fingerprint,payload) VALUES (?,?,?)", ("q", "snapshot", json.dumps(trace)))
         context, passages, _ = v2_context(self.case, self.search, "paragraph", "bge")
         self.assertEqual(len(passages), 10)
+        self.assertGreater(len(context.text), 8000)
         self.assertIn("Passage 9", context.text)
         self.assertNotIn("Passage 10", context.text)
         result = evaluate_generation(self.case, "v2", self.search, None)
@@ -161,14 +258,13 @@ class GenerationTest(TestCase):
                 return schema(statements=["One."])
             if schema.__name__ == "NLIStatementOutput":
                 return schema(statements=[dict(statement="One.", reason="Direct", verdict=1)])
-            return schema(question="How many?", noncommittal=0)
+            if schema.__name__ == "RelevancyJudgment":
+                return schema(parts=[dict(request="How many?", coverage="full", reason="Direct")],
+                              digression="none", reason="Direct answer")
+            raise AssertionError(schema.__name__)
 
-        provider = Mock()
-        provider.embed_query.return_value = [1., 0.]
-        provider.embed_queries.return_value = [[1., 0.]] * 3
         with patch("ragas.llms.llm_factory", return_value=llm), \
-             patch.object(llm, "agenerate", side_effect=predict), \
-             patch("retriever_eval.relevancy_embeddings.create_embeddings", return_value=provider):
+             patch.object(llm, "agenerate", side_effect=predict):
             result = evaluate_generation(self.case, "gold", self.search, None, online=True)
             self.assertNotIn("error", result)
             self.assertEqual(result["scores"], {"faithfulness": 1., "relevancy": 1.})

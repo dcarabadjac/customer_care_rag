@@ -42,7 +42,7 @@ def structured_response(questions, model, prompt, schema):
     from openai import OpenAI
 
     region = os.getenv("BEDROCK_REGION") or "eu-north-1"
-    key = os.getenv("BEDROCK_KEY") or os.getenv("AWS_BEARER_TOKEN_BEDROCK")
+    key = os.getenv("BEDROCK_KEY", "").strip()
     if not key:
         raise RouterError("Укажите BEDROCK_KEY для Agentic через Bedrock.")
     client = OpenAI(base_url=f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1",

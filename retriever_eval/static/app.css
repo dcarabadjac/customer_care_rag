@@ -204,12 +204,32 @@ th, td { padding: .6rem .4rem; border-bottom: 1px solid var(--border); }
 #gen-results p { white-space: pre-wrap; line-height: 1.55; }
 #gen-results article { background: var(--paper); padding: .7rem 1rem; margin-top: .5rem; border-radius: .5rem; }
 .generation-radar { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; }
-.generation-radar svg { width: min(240px, 100%); height: auto; flex: none; }
+.generation-radar svg { width: min(440px, 100%); height: auto; flex: none; }
 .radar-grid, .radar-axis { fill: none; stroke: #c8d2db; stroke-width: 1; }
 .radar-fill { fill: rgba(27, 124, 151, .24); stroke: #167990; stroke-width: 2; }
 .radar-point { fill: #167990; }
+.radar-label { fill: var(--text, #243746); font-size: 12px; font-weight: 600; }
 .radar-legend { line-height: 1.8; padding-left: 1.5rem; }
 .generation-radar > p { flex-basis: 100%; margin-top: 0; }
+.radar-fill.radar-top5 { fill: rgba(22, 121, 170, .20); stroke: #1679aa; }
+.radar-fill.radar-top10 { fill: rgba(211, 105, 36, .20); stroke: #d36924; }
+.radar-point.radar-top5 { fill: #1679aa; }
+.radar-point.radar-top10 { fill: #d36924; }
+.radar-legend-top5 { color: #1679aa; }
+.radar-legend-top10 { color: #b35416; }
+.radar-legend ol { margin: .25rem 0 .75rem; padding-left: 1.5rem; color: var(--text, #243746); }
+.radar-fill.model-series-0 { fill: rgba(22, 121, 170, .13); stroke: #1679aa; }
+.radar-fill.model-series-1 { fill: rgba(211, 105, 36, .13); stroke: #d36924; }
+.radar-fill.model-series-2 { fill: rgba(125, 74, 180, .13); stroke: #7d4ab4; }
+.radar-fill.model-series-3 { fill: rgba(24, 132, 92, .13); stroke: #18845c; }
+.radar-point.model-series-0 { fill: #1679aa; }
+.radar-point.model-series-1 { fill: #d36924; }
+.radar-point.model-series-2 { fill: #7d4ab4; }
+.radar-point.model-series-3 { fill: #18845c; }
+.radar-legend .model-series-0 { color: #1679aa; }
+.radar-legend .model-series-1 { color: #b35416; }
+.radar-legend .model-series-2 { color: #7d4ab4; }
+.radar-legend .model-series-3 { color: #18845c; }
 
 .ragas-context { margin-top: 1.5rem; border-top: 1px solid var(--border); padding-top: 1rem; }
 .ragas-context article { background: var(--paper); border: 1px solid var(--border); border-radius: .5rem; padding: .75rem 1rem; margin: .6rem 0; }

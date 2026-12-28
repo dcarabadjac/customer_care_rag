@@ -1,0 +1,324 @@
+[
+  {
+    "id": "pilot-002",
+    "variant": "A",
+    "previous": "0.29",
+    "manual": "1",
+    "trace": {
+      "judge": "eu.anthropic.claude-sonnet-4-6",
+      "steps": [
+        {
+          "schema": "ClaimDecompositionOutput",
+          "output": {
+            "claims": [
+              "Numărul pentru notificările SMS poate fi schimbat la o subdiviziune a Băncii prin depunerea unei cereri scrise, prezentarea unui act de identitate valabil și completarea formularului Băncii.",
+              "Numărul pentru notificările SMS poate fi schimbat la un bancomat al Băncii folosind un card activ, după autentificarea cu PIN, selectând operațiunea relevantă și introducând noul număr.",
+              "Schimbarea numărului la un bancomat echivalează cu semnarea unei cereri scrise.",
+              "Numărul pentru notificările SMS poate fi schimbat prin MICB Mobile Banking după autentificare cu codul de acces.",
+              "Schimbarea numărului SMS prin MICB Mobile Banking nu schimbă numărul folosit pentru SMS OTP.",
+              "Dacă se schimbă numărul, modificarea se aplică tuturor abonamentelor clientului."
+            ]
+          }
+        },
+        {
+          "schema": "NLIStatementOutput",
+          "output": {
+            "statements": [
+              {
+                "statement": "Numărul pentru notificările SMS poate fi schimbat la o subdiviziune a Băncii prin depunerea unei cereri scrise, prezentarea unui act de identitate valabil și completarea formularului Băncii.",
+                "reason": "Contextul menționează că numărul poate fi schimbat la o subdiviziune a băncii cu un act de identitate valabil, dar nu menționează depunerea unei cereri scrise sau completarea unui formular.",
+                "verdict": 0
+              },
+              {
+                "statement": "Numărul pentru notificările SMS poate fi schimbat la un bancomat al Băncii folosind un card activ, după autentificarea cu PIN, selectând operațiunea relevantă și introducând noul număr.",
+                "reason": "Contextul menționează că numărul poate fi schimbat la bancomat cu un card activ, dar nu menționează detalii despre autentificarea cu PIN, selectarea operațiunii sau introducerea noului număr.",
+                "verdict": 0
+              },
+              {
+                "statement": "Schimbarea numărului la un bancomat echivalează cu semnarea unei cereri scrise.",
+                "reason": "Contextul nu menționează nimic despre echivalența schimbării numărului la bancomat cu semnarea unei cereri scrise.",
+                "verdict": 0
+              },
+              {
+                "statement": "Numărul pentru notificările SMS poate fi schimbat prin MICB Mobile Banking după autentificare cu codul de acces.",
+                "reason": "Contextul menționează că numărul poate fi schimbat prin MICB Mobile Banking, dar nu menționează detalii despre autentificarea cu codul de acces.",
+                "verdict": 0
+              },
+              {
+                "statement": "Schimbarea numărului SMS prin MICB Mobile Banking nu schimbă numărul folosit pentru SMS OTP.",
+                "reason": "Contextul nu menționează nimic despre SMS OTP sau despre efectul schimbării numărului asupra acestuia.",
+                "verdict": 0
+              },
+              {
+                "statement": "Dacă se schimbă numărul, modificarea se aplică tuturor abonamentelor clientului.",
+                "reason": "Contextul afirmă explicit că schimbarea se aplică tuturor abonamentelor clientului.",
+                "verdict": 1
+              }
+            ]
+          }
+        },
+        {
+          "schema": "ClaimDecompositionOutput",
+          "output": {
+            "claims": [
+              "Numărul poate fi schimbat într-o subdiviziune a băncii cu un act de identitate valabil, la bancomat cu un card activ sau prin MICB Mobile Banking.",
+              "Schimbarea numărului se aplică tuturor abonamentelor clientului."
+            ]
+          }
+        },
+        {
+          "schema": "NLIStatementOutput",
+          "output": {
+            "statements": [
+              {
+                "statement": "Numărul poate fi schimbat într-o subdiviziune a băncii cu un act de identitate valabil, la bancomat cu un card activ sau prin MICB Mobile Banking.",
+                "reason": "The context explicitly states all three methods: at a bank subdivision with a valid identity document, at an ATM with an active card, and through MICB Mobile Banking.",
+                "verdict": 1
+              },
+              {
+                "statement": "Schimbarea numărului se aplică tuturor abonamentelor clientului.",
+                "reason": "The context explicitly states that if the number is changed, the modification applies to all client subscriptions.",
+                "verdict": 1
+              }
+            ]
+          }
+        }
+      ],
+      "score": 0.29
+    }
+  },
+  {
+    "id": "pilot-006",
+    "variant": "B",
+    "previous": "0.5",
+    "manual": "1",
+    "trace": {
+      "judge": "eu.anthropic.claude-sonnet-4-6",
+      "steps": [
+        {
+          "schema": "ClaimDecompositionOutput",
+          "output": {
+            "claims": [
+              "Pentru un client Gold sau Neon din categoria General, retragerea de lei la ghișeul băncii până la 200 000 MDL cumulativ pe lună costă 3 MDL.",
+              "Pentru un client Gold sau Neon din categoria General, retragerea de lei la ghișeul băncii peste 200 000 MDL cumulativ pe lună costă 1% din suma retrasă.",
+              "Pentru retragerile legate de vânzarea unui imobil sau autovehicul poate fi aplicat un comision de 0,1% cu prezentarea documentelor justificative."
+            ]
+          }
+        },
+        {
+          "schema": "NLIStatementOutput",
+          "output": {
+            "statements": [
+              {
+                "statement": "Pentru un client Gold sau Neon din categoria General, retragerea de lei la ghișeul băncii până la 200 000 MDL cumulativ pe lună costă 3 MDL.",
+                "reason": "Contextul menționează că pentru retrageri cumulate de până la 200 000 MDL pe lună, comisionul este de 3 MDL, dar nu specifică categoria clientului (Gold, Neon sau General).",
+                "verdict": 0
+              },
+              {
+                "statement": "Pentru un client Gold sau Neon din categoria General, retragerea de lei la ghișeul băncii peste 200 000 MDL cumulativ pe lună costă 1% din suma retrasă.",
+                "reason": "Contextul menționează că peste pragul de 200 000 MDL tariful este de 1%, dar nu specifică categoria clientului (Gold, Neon sau General).",
+                "verdict": 0
+              },
+              {
+                "statement": "Pentru retragerile legate de vânzarea unui imobil sau autovehicul poate fi aplicat un comision de 0,1% cu prezentarea documentelor justificative.",
+                "reason": "Contextul confirmă explicit că pentru mijloacele provenite din vânzarea unui imobil sau a unui automobil se aplică 0,1% la prezentarea documentelor justificative.",
+                "verdict": 1
+              }
+            ]
+          }
+        },
+        {
+          "schema": "ClaimDecompositionOutput",
+          "output": {
+            "claims": [
+              "Pentru retrageri cumulate de până la 200 000 MDL pe lună, comisionul este de 3 MDL.",
+              "Pentru retrageri cumulate peste 200 000 MDL pe lună, tariful este de 1%.",
+              "Pentru mijloacele provenite din vânzarea unui imobil sau automobil, comisionul este de 0,1%, la prezentarea documentelor justificative."
+            ]
+          }
+        },
+        {
+          "schema": "NLIStatementOutput",
+          "output": {
+            "statements": [
+              {
+                "statement": "Pentru retrageri cumulate de până la 200 000 MDL pe lună, comisionul este de 3 MDL.",
+                "reason": "The context explicitly states that for withdrawals up to 200 000 MDL cumulatively per month, the cost is 3 MDL.",
+                "verdict": 1
+              },
+              {
+                "statement": "Pentru retrageri cumulate peste 200 000 MDL pe lună, tariful este de 1%.",
+                "reason": "The context explicitly states that for withdrawals over 200 000 MDL cumulatively per month, the fee is 1% of the withdrawn amount.",
+                "verdict": 1
+              },
+              {
+                "statement": "Pentru mijloacele provenite din vânzarea unui imobil sau automobil, comisionul este de 0,1%, la prezentarea documentelor justificative.",
+                "reason": "The context mentions that for withdrawals related to the sale of real estate or a vehicle, a commission of 0.1% may be applied with the presentation of supporting documents.",
+                "verdict": 1
+              }
+            ]
+          }
+        }
+      ],
+      "score": 0.5
+    }
+  },
+  {
+    "id": "pilot-024",
+    "variant": "B",
+    "previous": "0.29",
+    "manual": "1",
+    "trace": {
+      "judge": "eu.anthropic.claude-sonnet-4-6",
+      "steps": [
+        {
+          "schema": "ClaimDecompositionOutput",
+          "output": {
+            "claims": [
+              "Banca recomandă evitarea rețelelor Wi-Fi publice pentru operațiuni bancare în timpul călătoriei.",
+              "Banca recomandă folosirea doar a rețelelor securizate și de încredere pentru operațiuni bancare.",
+              "Banca recomandă dezactivarea conectării automate la Wi-Fi.",
+              "Pentru protecția dispozitivului, se recomandă instalarea unui antivirus și actualizarea lui regulată.",
+              "Se recomandă actualizarea sistemului de operare și a aplicațiilor doar din surse oficiale.",
+              "Pe Android, se recomandă dezactivarea opțiunii \"Surse necunoscute\"."
+            ]
+          }
+        },
+        {
+          "schema": "NLIStatementOutput",
+          "output": {
+            "statements": [
+              {
+                "statement": "Banca recomandă evitarea rețelelor Wi-Fi publice pentru operațiuni bancare în timpul călătoriei.",
+                "reason": "Contextul menționează că banca recomandă evitarea rețelelor Wi-Fi publice, dar nu specifică că aceasta este pentru operațiuni bancare în timpul călătoriei.",
+                "verdict": 0
+              },
+              {
+                "statement": "Banca recomandă folosirea doar a rețelelor securizate și de încredere pentru operațiuni bancare.",
+                "reason": "Contextul menționează evitarea rețelelor Wi-Fi publice, dar nu specifică explicit folosirea rețelelor securizate și de încredere.",
+                "verdict": 0
+              },
+              {
+                "statement": "Banca recomandă dezactivarea conectării automate la Wi-Fi.",
+                "reason": "Contextul nu menționează nimic despre dezactivarea conectării automate la Wi-Fi.",
+                "verdict": 0
+              },
+              {
+                "statement": "Pentru protecția dispozitivului, se recomandă instalarea unui antivirus și actualizarea lui regulată.",
+                "reason": "Contextul menționează explicit instalarea unui antivirus pe dispozitivul mobil și actualizarea sa regulată.",
+                "verdict": 1
+              },
+              {
+                "statement": "Se recomandă actualizarea sistemului de operare și a aplicațiilor doar din surse oficiale.",
+                "reason": "Contextul nu menționează nimic despre actualizarea sistemului de operare sau a aplicațiilor din surse oficiale.",
+                "verdict": 0
+              },
+              {
+                "statement": "Pe Android, se recomandă dezactivarea opțiunii \"Surse necunoscute\".",
+                "reason": "Contextul nu menționează nimic despre Android sau despre dezactivarea opțiunii \"Surse necunoscute\".",
+                "verdict": 0
+              }
+            ]
+          }
+        },
+        {
+          "schema": "ClaimDecompositionOutput",
+          "output": {
+            "claims": [
+              "Banca recomandă evitarea rețelelor Wi-Fi publice.",
+              "Banca recomandă instalarea unui antivirus pe dispozitivul mobil și actualizarea sa regulată."
+            ]
+          }
+        },
+        {
+          "schema": "NLIStatementOutput",
+          "output": {
+            "statements": [
+              {
+                "statement": "Banca recomandă evitarea rețelelor Wi-Fi publice.",
+                "reason": "The context explicitly states that the bank recommends avoiding public Wi-Fi networks for banking operations.",
+                "verdict": 1
+              },
+              {
+                "statement": "Banca recomandă instalarea unui antivirus pe dispozitivul mobil și actualizarea sa regulată.",
+                "reason": "The context explicitly states to install an antivirus and update it regularly for device protection, though it does not specifically mention mobile devices.",
+                "verdict": 1
+              }
+            ]
+          }
+        }
+      ],
+      "score": 0.29
+    }
+  },
+  {
+    "id": "pilot-006",
+    "variant": "A",
+    "previous": "0.4",
+    "manual": "0.35",
+    "trace": {
+      "judge": "eu.anthropic.claude-sonnet-4-6",
+      "steps": [
+        {
+          "schema": "ClaimDecompositionOutput",
+          "output": {
+            "claims": [
+              "Comisionul pentru retragerea de lei moldovenești la ghișeul băncii este de 3 MDL pentru retrageri de până la 200.000 MDL cumulativ pe lună.",
+              "Nu există informații disponibile despre comisionul pentru retrageri care depășesc plafonul de 200.000 MDL pe lună."
+            ]
+          }
+        },
+        {
+          "schema": "NLIStatementOutput",
+          "output": {
+            "statements": [
+              {
+                "statement": "Comisionul pentru retragerea de lei moldovenești la ghișeul băncii este de 3 MDL pentru retrageri de până la 200.000 MDL cumulativ pe lună.",
+                "reason": "The context states that for cumulative withdrawals up to 200,000 MDL per month inclusive, the commission is 3 MDL, which matches the statement.",
+                "verdict": 1
+              },
+              {
+                "statement": "Nu există informații disponibile despre comisionul pentru retrageri care depășesc plafonul de 200.000 MDL pe lună.",
+                "reason": "The context explicitly states that above this threshold, the tariff is 1%, so information about withdrawals exceeding 200,000 MDL is available.",
+                "verdict": 0
+              }
+            ]
+          }
+        },
+        {
+          "schema": "ClaimDecompositionOutput",
+          "output": {
+            "claims": [
+              "Pentru retrageri cumulate de până la 200 000 MDL pe lună inclusiv, comisionul este de 3 MDL.",
+              "Pentru retrageri cumulate peste 200 000 MDL pe lună, tariful este de 1%.",
+              "Pentru mijloacele provenite din vânzarea unui imobil sau automobil, comisionul este de 0,1%, la prezentarea documentelor justificative."
+            ]
+          }
+        },
+        {
+          "schema": "NLIStatementOutput",
+          "output": {
+            "statements": [
+              {
+                "statement": "Pentru retrageri cumulate de până la 200 000 MDL pe lună inclusiv, comisionul este de 3 MDL.",
+                "reason": "Contextul menționează explicit că comisionul este de 3 MDL pentru retrageri de până la 200.000 MDL cumulativ pe lună.",
+                "verdict": 1
+              },
+              {
+                "statement": "Pentru retrageri cumulate peste 200 000 MDL pe lună, tariful este de 1%.",
+                "reason": "Contextul precizează explicit că nu există informații despre comisionul pentru sume care depășesc plafonul de 200.000 MDL.",
+                "verdict": 0
+              },
+              {
+                "statement": "Pentru mijloacele provenite din vânzarea unui imobil sau automobil, comisionul este de 0,1%, la prezentarea documentelor justificative.",
+                "reason": "Contextul nu menționează nimic despre comisioane speciale pentru mijloace provenite din vânzarea unui imobil sau automobil.",
+                "verdict": 0
+              }
+            ]
+          }
+        }
+      ],
+      "score": 0.4
+    }
+  }
+]

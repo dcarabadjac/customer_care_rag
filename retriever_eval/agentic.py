@@ -1,4 +1,4 @@
-"""Bounded coverage-driven retrieval and offline replay of Pipeline v2 traces.
+"""Bounded coverage-driven retrieval and offline replay of Decomposed traces.
 
 The verifier sees the original question and all selected passages. At most two
 retry rounds are attempted. Its decisions are estimates, not proof.
@@ -185,7 +185,7 @@ def main():
     args = parser.parse_args()
     rows = replay(args.database, args.dataset, args.strategy, args.reranker, args.collection)
     if not rows:
-        parser.error("No matching traces; run Pipeline v2 retrieval first")
+        parser.error("No matching traces; run Decomposed retrieval first")
     print(json.dumps({"count": len(rows), "strategy": args.strategy, "reranker": args.reranker,
                       "collection": args.collection,
                       "metrics": {mode: {metric: sum(row[mode][metric] for row in rows) / len(rows)

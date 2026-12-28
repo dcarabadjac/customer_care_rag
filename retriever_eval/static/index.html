@@ -9,6 +9,16 @@
   <script src="/noise.js" defer></script>
 </head>
 <body>
+  <template id="retriever-settings-template">
+    <div class="gen-grid">
+      <label>Набор<select data-retriever-control="dataset"><option value="multi_ro">Усложнённый · румынский · 50</option><option value="multi">Усложнённый · русский · 50</option><option value="base">Основной · 400</option></select></label>
+      <label>Retrieval Strategy<select data-retriever-control="pipeline"><option value="decomposed">Decomposed</option><option value="standard">Standard</option><option value="agentic">Agentic</option><option value="agentic_hyde">Agentic + HyDE</option></select></label>
+      <label>Чанкинг<select data-retriever-control="strategy"><option value="paragraph">Paragraph</option><option value="section_with_parent">Section with parent</option><option value="sliding_window">Sliding window</option><option value="semantic">Semantic 0.78</option><option value="semantic_080" selected>Semantic 0.8 + заголовок</option></select></label>
+      <label>Реранкер<select data-retriever-control="reranker"><option value="bge">BGE · локально</option><option value="cohere" selected>Cohere Rerank 3.5 · Bedrock</option><option value="amazon">Amazon Rerank 1.0 · Bedrock</option><option value="qwen">Qwen3 Reranker 0.6B · локально</option><option value="llm">LLM · GPT-6 Luna Bedrock</option></select></label>
+      <label>Количество чанков<select data-retriever-control="run-k"><option value="both">Top-5 / Top-10</option><option value="5">Только Top-5</option><option value="10" selected>Только Top-10</option></select></label>
+      <label>Количество вопросов<select data-retriever-control="limit"><option value="1">1</option><option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="" selected>All</option></select></label>
+    </div>
+  </template>
   <header class="topbar">
     <div class="brand"><span class="mark" aria-hidden="true">R</span> Customer Care RAG</div>
     <div class="actions aws-actions">
@@ -19,7 +29,7 @@
   </header>
   <main>
     <header class="intro">
-      <h1>Тестирование retriever</h1>
+      <h1>RAG testing</h1>
       <p>Сравнение стратегий чанкинга на одном наборе вопросов.</p>
     </header>
     <nav class="view-nav" aria-label="Разделы тестирования">
@@ -34,21 +44,10 @@
     <section id="ragas-panel" hidden>
       <div class="panel">
         <h2>Оценка ретривера · RAGAS</h2>
-        <p class="muted">Cohere 1536 · выбранный чанкинг · Hybrid · Router + выбранный реранкер. Для новой настройки поиск будет выполнен при запуске. Эталонные ответы требуют проверки.</p>
-        <div class="gen-grid">
-          <label>Набор<select id="ragas-dataset"><option value="base">Основной · 400</option><option value="multi">Усложнённый · русский · 50</option><option value="multi_ro">Усложнённый · румынский · 50</option></select></label>
-          <label>Pipeline<select id="ragas-pipeline"><option value="standard">Прежний · один вопрос</option><option value="decomposed">Pipeline v2 · до 10 чанков на подвопрос</option><option value="agentic">Agentic RAG · проверка и повторный поиск</option><option value="agentic_hyde">Agentic + HyDE</option></select></label>
-          <label>Чанкинг<select id="ragas-strategy"><option value="paragraph">Paragraph</option><option value="section">Section</option><option value="section_with_parent">Section with parent</option><option value="sliding_window">Sliding window</option><option value="semantic">Semantic 0.78</option><option value="semantic_080">Semantic 0.8 + заголовок</option></select></label>
-          <label>Реранкер<select id="ragas-reranker"><option value="bge">BGE · локально</option><option value="cohere">Cohere Rerank 3.5 · Bedrock</option><option value="amazon">Amazon Rerank 1.0 · Bedrock</option><option value="qwen">Qwen3 Reranker 0.6B · локально</option><option value="llm">LLM · GPT-6 Luna Bedrock</option></select></label>
-          <label>Количество вопросов<input id="ragas-limit" type="number" min="1" step="1" placeholder="Все вопросы"></label>
-          <p class="muted">Pipeline v2 объединяет чанки по рангам. Agentic RAG проверяет покрытие, повторяет поиск при необходимости и распределяет итоговые чанки по подвопросам.</p>
-        </div>
-        <fieldset id="ragas-metrics"><legend>Метрики</legend>
-          <label><input type="checkbox" value="context_precision" checked> Context Precision</label>
-          <label><input type="checkbox" value="context_recall" checked> Context Recall</label>
-        </fieldset>
-        <label><input type="checkbox" id="ragas-online"> Разрешить платные вызовы OpenAI и Amazon Bedrock</label>
-        <p class="muted">Оцениваются Top-5 и Top-10 объединённой выдачи. Hit@10 и Complete@10 считаются локально по эталонным чанкам; прочерк означает, что недостаточно сохранённых данных. Онлайн-расчёты RAGAS тарифицируются и сохраняются в кеше.</p>
+        <p class="muted">Выберите конфигурацию Retriever. Для новой настройки поиск выполняется при включённом Online. Decomposed использует до 5 чанков на подвопрос и объединяет их в общую выдачу.</p>
+        <fieldset id="ragas-retriever-settings"><legend>Retriever Settings</legend></fieldset>
+        <label><input type="checkbox" id="ragas-online"> Разрешить платные вызовы Amazon Bedrock</label>
+        <p class="muted">Оцениваются Top-5 и Top-10 общей выдачи. Generation читает снимок с теми же настройками. Онлайн-расчёты RAGAS тарифицируются и сохраняются в кеше.</p>
         <div class="actions"><button id="ragas-run" type="button">Только кеш</button><button id="ragas-stop" type="button" disabled>Остановить</button></div>
         <p id="ragas-status" role="status"></p>
         <div id="ragas-results" class="table-wrap"></div>
@@ -66,19 +65,20 @@
       <div class="panel">
         <div class="panel-title"><h2>Оценка генерации</h2><span class="counter" id="gen-count"></span></div>
         <fieldset id="gen-controls">
-          <div class="gen-grid">
-            <label>Контекст<select id="gen-source"><option value="v2">Pipeline v2 · Top-5 и Top-10</option><option value="gold">Эталонные чанки</option><option value="retrieved">Ретривер · Top-5</option></select></label>
-            <label>Набор вопросов<select id="gen-dataset"><option value="multi_ro">Усложнённый · румынский · 50</option><option value="multi">Усложнённый · русский · 50</option><option value="base">Основной · 400</option></select></label>
-            <label>Чанкинг<select id="gen-strategy"><option value="section_with_parent">Section with parent</option><option value="paragraph">Paragraph</option><option value="section">Section</option><option value="sliding_window">Sliding window</option><option value="semantic">Semantic 0.78</option><option value="semantic_080">Semantic 0.8 + заголовок</option></select></label>
-            <label>Реранкер<select id="gen-reranker"><option value="cohere">Cohere Rerank 3.5</option><option value="bge">BGE · локально</option></select></label>
-            <label>Язык<select id="gen-lang"><option value="">Все</option><option value="ru">RU</option><option value="ro">RO</option></select></label>
-            <label>Тема<select id="gen-topic"><option value="">Все</option><option value="tariff">Тарифы</option><option value="other">Нетарифные</option></select></label>
-            <label>Размер прогона<select id="gen-size"><option value="1">1 вопрос</option><option>5</option><option>10</option><option>50</option><option value="all">Все по фильтру</option></select></label>
-          </div>
+          <fieldset><legend>Generation Settings</legend>
+            <div class="gen-grid">
+            <label>Режим<select id="gen-mode"><option value="evaluate">Генерация и метрики</option><option value="generate">Только генерация</option></select></label>
+            <label>Промпт генератора<select id="gen-prompt"><option value="standard">Стандартный</option><option value="strict">Строгий · только по вопросу</option></select></label>
+            <label>Генератор<select id="gen-generator"><option value="global.openai.gpt-6-luna">GPT-6 Luna</option><option value="eu.anthropic.claude-sonnet-4-6">Claude Sonnet 4.6</option><option value="eu.anthropic.claude-opus-4-6-v1">Claude Opus 4.6</option><option value="global.openai.gpt-6.3-astra">GPT-6.3 Astra</option><option value="global.anthropic.claude-opus-5-6">Claude Opus 5.6</option></select></label>
+            <label>Судья<select id="gen-judge"><option value="global.openai.gpt-6-luna">GPT-6 Luna</option><option value="eu.anthropic.claude-sonnet-4-6">Claude Sonnet 4.6</option><option value="eu.anthropic.claude-opus-4-6-v1">Claude Opus 4.6</option><option value="global.openai.gpt-6.3-astra">GPT-6.3 Astra</option><option value="global.anthropic.claude-opus-5-6">Claude Opus 5.6</option></select></label>
+            </div>
+          </fieldset>
+          <fieldset id="gen-retriever-settings"><legend>Retriever Settings</legend></fieldset>
+          <input type="hidden" id="gen-source" value="v2">
           <label>Начать с вопроса<select id="gen-question"></select></label>
           <p id="gen-note" class="muted"></p>
           <label><input type="checkbox" id="gen-online"> Разрешить платные API для этого прогона</label>
-          <p class="muted">OpenAI получает вопрос и контекст для генерации GPT-6 Luna, а также данные для оценки. Каждый пример требует нескольких платных вызовов. Готовые результаты берутся из SQLite.</p>
+          <p class="muted">Модели вызываются через Bedrock. Каждый пример требует нескольких платных вызовов. Готовые результаты берутся из SQLite.</p>
         </fieldset>
         <div class="actions"><button type="button" class="primary" id="gen-run">Только кеш</button>
           <button type="button" id="gen-stop" disabled>Остановить</button></div>
@@ -87,20 +87,29 @@
       <div id="gen-summary" class="gen-scores">
         <div class="panel"><h2>Faithfulness</h2><strong id="gen-faithfulness">—</strong><p class="muted">Доля утверждений ответа, подтверждённых переданным контекстом.</p></div>
         <div class="panel"><h2>Answer Relevancy</h2><strong id="gen-relevancy">—</strong><p class="muted">Насколько ответ соответствует вопросу. Эта метрика не проверяет фактическую точность.</p></div>
+        <div class="panel"><h2>Factual Precision</h2><strong id="gen-factual_precision">—</strong><p class="muted">Доля утверждений ответа, подтверждённых эталоном или контекстом.</p></div>
+        <div class="panel"><h2>Factual Recall</h2><strong id="gen-factual_recall">—</strong><p class="muted">Доля утверждений эталона, покрытых ответом.</p></div>
+        <div class="panel"><h2>Factual Correctness</h2><strong id="gen-factual_correctness">—</strong><p class="muted">F1 для Factual Precision и Recall.</p></div>
       </div>
       <section id="gen-table-panel" class="panel" hidden>
         <h2>Результаты по вопросам</h2>
-        <p class="muted">Factual Correctness (F1) сравнивает ответ с эталонным ответом; прочерк означает отсутствие эталона или сохранённой оценки. Для расчёта нужны платные вызовы судьи.</p>
+        <p class="muted">Factual Precision, Recall и Correctness (F1) сравнивают ответ с эталоном. Прочерк означает отсутствие эталона или сохранённой оценки. Недостающие оценки требуют платных вызовов судьи.</p>
         <div id="gen-table" class="table-wrap"></div>
       </section>
       <section id="gen-chart-panel" class="panel" hidden>
         <h2>Сравнение метрик</h2>
         <div class="gen-grid">
           <label>Вопрос<select id="gen-chart-question"></select></label>
-          <label>Количество чанков<select id="gen-chart-k"><option value="5">Top-5</option><option value="10" selected>Top-10</option></select></label>
+          <label>Количество чанков<select id="gen-chart-k"><option value="both">Top-5 и Top-10</option><option value="5">Top-5</option><option value="10">Top-10</option></select></label>
         </div>
         <div id="gen-chart"></div>
-        <p class="muted">Среднее каждой метрики рассчитывается по доступным оценкам; их число может различаться. Метрики ретривера относятся к полной выдаче, генерация — к чанкам в пределах 8000 символов.</p>
+        <p class="muted">Среднее каждой метрики рассчитывается по доступным оценкам; их число может различаться. Decomposed передаёт генератору все чанки выбранного Top-K.</p>
+      </section>
+      <section class="panel">
+        <h2>Сравнение моделей из кеша</h2>
+        <button type="button" id="gen-compare-models">Показать сравнение</button>
+        <p id="gen-model-status" class="muted" role="status"></p>
+        <div id="gen-model-chart"></div>
       </section>
       <div id="gen-results"></div>
     </section>
@@ -118,14 +127,14 @@
 <label><input type="checkbox" value="clean" checked> Исходные</label>
 <label><input type="checkbox" value="noisy" checked> С шумом</label>
 <label><input type="checkbox" value="corrected" checked> После коррекции</label>
-<label><input type="checkbox" value="split"> Шум + Pipeline v2</label>
-<label><input type="checkbox" value="corrected_split"> Коррекция + Pipeline v2</label>
+<label><input type="checkbox" value="split"> Шум + Decomposed</label>
+<label><input type="checkbox" value="corrected_split"> Коррекция + Decomposed</label>
 </div>
 <p class="muted">Оба новых режима получают зашумлённый запрос. Для каждого подвопроса отдельно выполняются расширение BM25 и векторный поиск. BGE применяется только для general. Чем больше подвопросов, тем больше возможных расходов.</p>
 </fieldset>
 <div class="actions"><label><input type="checkbox" id="noise-online"> Разрешить платные API</label>
 <button id="noise-run" disabled>Сравнить</button><button id="noise-stop" disabled>Остановить</button></div>
-<p class="muted">По умолчанию используется только кеш. При включении платных API приложение передаёт вопросы в OpenAI и Amazon Bedrock, возможны расходы. Сохранённые результаты используются повторно. Остановка после текущего пакета.</p>
+<p class="muted">По умолчанию используется только кеш. При включении платных API приложение передаёт вопросы в Amazon Bedrock, возможны расходы. Сохранённые результаты используются повторно. Остановка после текущего пакета.</p>
 <p id="noise-status" role="status"></p>
 <table><thead><tr><th>Вопросы</th><th>Проверено</th><th>Hit@1</th><th>Hit@3</th><th>Hit@5</th><th>Hit@10</th><th>MRR@5</th><th>MRR@10</th><th>Hit@5 к исходным</th><th>Hit@10 к исходным</th></tr></thead><tbody id="noise-summary"></tbody></table>
 <p class="muted">В общем Top-5 и Top-10 результаты подвопросов объединяются по RRF с k=1. Complete@5 per subquery показывает долю вопросов, для которых все эталоны нашлись в объединении первых пяти результатов каждого подвопроса. При трёх подвопросах это до 15 чанков.</p>
@@ -216,9 +225,9 @@
           <div id="comparison" hidden>
             <div class="filters">
               <label>Набор вопросов<select id="stats-dataset"><option value="base">Основной</option><option value="multi">Усложнённый · русский</option><option value="multi_ro">Усложнённый · румынский</option></select></label>
-              <label>Pipeline<select id="stats-pipeline"><option value="standard">Прежний · один вопрос</option><option value="decomposed">Pipeline v2 · румынские подвопросы</option><option value="agentic">Agentic RAG · проверка и повторный поиск</option><option value="agentic_hyde">Agentic + HyDE</option></select></label>
+              <label>Pipeline<select id="stats-pipeline"><option value="standard">Прежний · один вопрос</option><option value="decomposed">Decomposed · румынские подвопросы</option><option value="agentic">Agentic RAG · проверка и повторный поиск</option><option value="agentic_hyde">Agentic + HyDE</option></select></label>
               <label>Вопрос<select id="stats-question"><option value="">Все вопросы</option></select></label>
-              <p class="muted">Pipeline v2 применяет выбранный метод и режим реранкера к каждому подвопросу; выбранное RRF k используется для гибридного поиска и объединения подвопросов. Oracle использует эталонный тип всего вопроса и недоступен для Agentic RAG. Agentic RAG выполняет дополнительные платные вызовы для проверки и повторного поиска.</p>
+              <p class="muted">Decomposed применяет выбранный метод и режим реранкера к каждому подвопросу; выбранное RRF k используется для гибридного поиска и объединения подвопросов. Oracle использует эталонный тип всего вопроса и недоступен для Agentic RAG. Agentic RAG выполняет дополнительные платные вызовы для проверки и повторного поиска.</p>
               <label>Состав<select id="stats-scope"><option value="">Все вопросы</option><option value="compound">Составные</option><option value="original">Исходные</option></select></label>
           <label>Тип вопроса
                 <select id="stats-kind">

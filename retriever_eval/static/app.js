@@ -1,5 +1,15 @@
 "use strict";
 
+// Mount the same Retriever Settings block in both views.
+for (const prefix of ["ragas", "gen"]) {
+  const fragment = document.getElementById("retriever-settings-template").content.cloneNode(true);
+  for (const control of fragment.querySelectorAll("[data-retriever-control]")) {
+    const name = control.dataset.retrieverControl;
+    control.id = prefix + "-" + (name === "limit" && prefix === "gen" ? "size" : name);
+  }
+  document.getElementById(prefix + "-retriever-settings").append(fragment);
+}
+
 const elements = Object.fromEntries(
   Array.from(document.querySelectorAll("[id]"), node => [node.id, node])
 );
@@ -13,6 +23,115 @@ const methods = {
 const strategyLabels = {semantic: "Semantic 0.78", semantic_080: "Semantic 0.8 + заголовок"};
 const hybridMethods = ["hybrid_stanza_llm"];
 const expandedMethods = ["bm25_stanza_llm", "hybrid_stanza_llm"];
+
+// The same controls and request format are used by Retriever and Generation.
+function initRetrieverSettings(data) {
+  const settings = {};
+  for (const prefix of ["ragas", "gen"]) {
+    const grid = document.getElementById(prefix + "-pipeline").closest(".gen-grid");
+    const fields = {};
+    function add(name, title, options) {
+      const label = node("label", title), select = node("select");
+      select.dataset.retrieverField = name;
+      select.append(...options.map(([value, text]) => new Option(text, value)));
+      label.append(select);
+      const anchor = ["method", "embedding_model", "dimensions"].includes(name) ? "reranker" : "run-k";
+      grid.querySelector('[data-retriever-control="' + anchor + '"]').closest("label").before(label);
+      fields[name] = select;
+    }
+    add("method", "Поиск", [["hybrid_stanza_llm", "Hybrid · Stanza + LLM"], ["semantic", "Semantic"],
+      ["bm25", "BM25"], ["bm25_stanza_llm", "BM25 · Stanza + LLM"]]);
+    add("embedding_model", "Embedding", Object.keys(data.dimension_collections).map(m => [m, m]));
+    fields.embedding_model.value = data.dimension_collections["eu.cohere.embed-v4:0"]
+      ? "eu.cohere.embed-v4:0" : data.default_model;
+    add("dimensions", "Размерность", []);
+    add("rerank_mode", "Режим реранкера", [["llm", "По Router"], ["on", "Всегда"], ["off", "Без реранкера"],
+      ["oracle", "Oracle · тип из эталона"]]);
+    fields.rerank_mode.value = "on";
+    add("candidate_depth", "Кандидатов для реранкера", [10, 20, 30, 50].map(n => [String(n), String(n)]));
+    fields.candidate_depth.value = "20";
+    const pipeline = document.getElementById(prefix + "-pipeline");
+    const strategy = document.getElementById(prefix + "-strategy");
+    const reranker = document.getElementById(prefix + "-reranker");
+    function sync() {
+      const variants = data.dimension_collections[fields.embedding_model.value] || {};
+      const oldSize = fields.dimensions.value;
+      fields.dimensions.replaceChildren(...Object.keys(variants).map(n => new Option(n, n)));
+      fields.dimensions.value = variants[oldSize] ? oldSize : String(data.default_dimensions[fields.embedding_model.value]);
+      const available = variants[fields.dimensions.value] || {};
+      for (const option of strategy.options) option.disabled = !(option.value in available);
+      if (strategy.selectedOptions[0]?.disabled) strategy.value = [...strategy.options].find(o => !o.disabled)?.value || "";
+      const oracle = fields.rerank_mode.querySelector('[value="oracle"]');
+      oracle.disabled = pipeline.value.startsWith("agentic");
+      if (oracle.disabled && fields.rerank_mode.value === "oracle") fields.rerank_mode.value = "llm";
+      fields.candidate_depth.disabled = fields.rerank_mode.value === "off";
+      reranker.disabled = fields.rerank_mode.value === "off";
+    }
+    fields.embedding_model.onchange = sync;
+    fields.dimensions.onchange = () => {
+      const size = fields.dimensions.value;
+      const available = data.dimension_collections[fields.embedding_model.value]?.[size] || {};
+      for (const option of strategy.options) option.disabled = !(option.value in available);
+      if (strategy.selectedOptions[0]?.disabled) strategy.value = [...strategy.options].find(o => !o.disabled)?.value || "";
+    };
+    pipeline.addEventListener("change", sync);
+    fields.rerank_mode.addEventListener("change", sync);
+    sync();
+    settings[prefix] = {grid, fields, sync};
+  }
+  let syncing = false;
+  const sharedNames = ["dataset", "pipeline", "strategy", "reranker", "run-k"];
+  const element = (prefix, name) => document.getElementById(prefix + "-" + name);
+  function copy(from, to) {
+    const a = settings[from], b = settings[to];
+    for (const name of ["method", "embedding_model", "dimensions", "rerank_mode", "candidate_depth"])
+      b.fields[name].value = a.fields[name].value;
+    element(to, "pipeline").value = element(from, "pipeline").value;
+    b.sync();
+    b.fields.dimensions.value = a.fields.dimensions.value;
+    b.sync();
+    const changed = [];
+    for (const name of sharedNames) {
+      const target = element(to, name), value = element(from, name).value;
+      if (target.value !== value) { target.value = value; changed.push(target); }
+    }
+    const limit = prefix => element(prefix, prefix === "gen" ? "size" : "limit");
+    if (limit(to).value !== limit(from).value) limit(to).value = limit(from).value;
+    for (const target of changed) target.dispatchEvent(new Event("change", {bubbles:true}));
+    document.dispatchEvent(new CustomEvent("retriever-settings-changed", {detail:to}));
+  }
+  for (const prefix of ["ragas", "gen"]) {
+    const target = prefix === "gen" ? "ragas" : "gen";
+    const changed = event => {
+      const control = event.target;
+      const names = [...sharedNames, prefix === "gen" ? "size" : "limit"];
+      if (!control.dataset.retrieverField && !names.some(n => control.id === prefix + "-" + n)) return;
+      if (syncing) return;
+      const targetGrid = settings[target].grid;
+      if (targetGrid.inert || targetGrid.closest("fieldset:disabled")) return;
+      syncing = true;
+      try {
+        copy(prefix, target);
+        document.dispatchEvent(new CustomEvent("retriever-settings-changed", {detail:prefix}));
+      } finally { syncing = false; }
+    };
+    settings[prefix].grid.addEventListener("change", changed);
+  }
+}
+
+function retrieverMetrics() {
+  return ["context_precision", "context_recall"];
+}
+
+function readRetrieverSettings(prefix, topK) {
+  const get = name => document.getElementById(prefix + "-" + name).value;
+  const field = name => document.querySelector("#" + prefix + "-pipeline").closest(".gen-grid")
+    .querySelector('[data-retriever-field="' + name + '"]').value;
+  return {pipeline:get("pipeline"), strategy:get("strategy"), reranker:get("reranker"),
+    method:field("method"), embedding_model:field("embedding_model"), dimensions:Number(field("dimensions")),
+    rerank_mode:field("rerank_mode"), candidate_depth:Number(field("candidate_depth")), top_k:Number(topK),
+    per_subquestion:5};
+}
 const kinds = { text: "Текст", tariff: "Тариф", table: "Таблица" };
 const agenticModes = ["agentic", "agentic_hyde"];
 const number = new Intl.NumberFormat("ru", { maximumFractionDigits: 3 });
@@ -875,6 +994,7 @@ for (const id of ["show-chart", "show-method-chart", "line-metric", "line-model"
 elements.stop.addEventListener("click", () => state.controller?.abort());
 
 request("/api/cases").then(data => {
+  initRetrieverSettings(data);
   if (new URLSearchParams(location.search).get("view") === "statistics") changeView("statistics");
   state.cases = data.cases;
   elements["stats-question"].append(...data.cases.map(item =>
@@ -1162,7 +1282,7 @@ elements["statistics-trace-load"].addEventListener("click", async () => {
     for (const trace of data.traces) {
       const config = trace.settings;
       const panel = node("details");
-      panel.append(node("summary", `${trace.updated_at} · ${config.strategy} · ${config.method} · ${config.model} · k=${config.rrf_k ?? "—"} · ${config.pipeline === "agentic_hyde" ? "Agentic + HyDE" : config.pipeline === "agentic" ? "Agentic RAG" : config.pipeline === "decomposed" ? "Pipeline v2" : "Прежний pipeline"} · ${config.reranker || "без реранкера"}${trace.final_reranker_applied ? " · экспериментальный финальный реранкер" : ""}`));
+      panel.append(node("summary", `${trace.updated_at} · ${config.strategy} · ${config.method} · ${config.model} · k=${config.rrf_k ?? "—"} · ${config.pipeline === "agentic_hyde" ? "Agentic + HyDE" : config.pipeline === "agentic" ? "Agentic RAG" : config.pipeline === "decomposed" ? "Decomposed" : "Прежний pipeline"} · ${config.reranker || "без реранкера"}${trace.final_reranker_applied ? " · экспериментальный финальный реранкер" : ""}`));
       if (trace.agent_coverage) panel.append(node("p", `Общий вопрос: ${trace.agent_coverage.covered ? "покрыт" : "покрыт не полностью"}`));
       if (trace.agent_context_status) trace.agent_context_status.forEach((status, index) => {
         panel.append(node("p", `Подвопрос ${index + 1}: ${status.covered ? "покрыт" : "недостаточно данных"}${trace.retried_branches.includes(index) ? " · повторный поиск" : ""} (оценка модели)`));
@@ -1233,7 +1353,7 @@ async function runComparison() {
       const rank = hybridMethods.includes(method) ? rrfK : undefined;
       job.title = methods[method] + (rank === undefined ? "" : " · k=" + rank)
         + (job.llm ? ` · Реранкер Top-${job.depth} · LLM Router` : job.oracle ? ` · Oracle ${job.depth}` : job.depth ? ` · Реранкер ${job.depth}` : rank !== undefined ? " · без реранкера" : "");
-      if (elements["stats-pipeline"].value !== "standard") job.title = (elements["stats-pipeline"].value === "agentic_hyde" ? "Agentic + HyDE · " : elements["stats-pipeline"].value === "agentic" ? "Agentic RAG · " : "Pipeline v2 · ") + job.title;
+      if (elements["stats-pipeline"].value !== "standard") job.title = (elements["stats-pipeline"].value === "agentic_hyde" ? "Agentic + HyDE · " : elements["stats-pipeline"].value === "agentic" ? "Agentic RAG · " : "Decomposed · ") + job.title;
       job.results = Object.fromEntries(selected.map(key => [key, new Map()]));
       comparisonJobs.push(job);
       // Reuse matching baseline rows; a missing BGE branch still needs retrieval.
@@ -1515,26 +1635,35 @@ window.addEventListener("hashchange", () => {
 
 function setupGeneration(cases) {
   const get = name => elements["gen-" + name];
-  let candidates = [], stopped = false, v2Cases = [], chartResults = [], datasetRequest = 0;
-  const metrics = {faithfulness: "Faithfulness", relevancy: "Answer Relevancy"};
+  let candidates = [], stopped = false, v2Cases = [], chartResults = [], datasetRequest = 0, runKs = [5, 10];
+  const metrics = {faithfulness: "Faithfulness", relevancy: "Answer Relevancy",
+    factual_precision: "Factual Precision", factual_recall: "Factual Recall",
+    factual_correctness: "Factual Correctness (F1)"};
   const fmt = value => Number.isFinite(value) ? value.toFixed(3) : "—";
+  const modelOptions = () => ({generator_model: get("generator").value, judge_model: get("judge").value,
+    prompt_variant: get("prompt").value});
   function selection() {
-    const all = get("size").value === "all";
+    const all = !get("size").value;
     const start = all ? 0 : get("question").selectedIndex;
-    return all ? candidates : candidates.slice(start, start + Number(get("size").value));
+    return all ? candidates : candidates.slice(Math.max(0, start), Math.max(0, start) + Number(get("size").value));
   }
   function update() {
     const count = selection().length;
-    get("question").disabled = get("size").value === "all";
+    get("question").disabled = !get("size").value;
     get("count").textContent = "Выбрано " + count + " из " + candidates.length;
-    get("run").disabled = !count;
-    get("run").textContent = (get("online").checked ? "Оценить" : "Только кеш") + " (" + count + ")";
-    get("strategy").disabled = get("reranker").disabled = get("source").value !== "v2";
-    get("dataset").disabled = get("source").value !== "v2";
-    get("summary").hidden = get("source").value === "v2";
-    get("lang").disabled = get("topic").disabled = get("source").value === "v2";
+    get("run").disabled = !count || !get("size").checkValidity();
+    const generateOnly = get("mode").value === "generate";
+    const model = get("generator").value;
+    const supportsStrict = model.includes("anthropic.") || model.endsWith("gpt-6-luna");
+    get("prompt").disabled = !supportsStrict;
+    if (!supportsStrict) get("prompt").value = "standard";
+    get("judge").disabled = generateOnly;
+    get("run").textContent = (get("online").checked ? (generateOnly ? "Сгенерировать" : "Оценить") : "Только кеш") + " (" + count + ")";
+    get("strategy").disabled = get("pipeline").disabled = get("source").value !== "v2";
+    get("dataset").disabled = get("run-k").disabled = get("source").value !== "v2";
+    get("summary").hidden = get("source").value === "v2" || generateOnly;
     get("note").textContent = get("source").value === "v2"
-      ? "Сохранённая выдача Pipeline v2 · Top-5 и Top-10, не более 8000 символов на каждый ответ. При отсутствии снимка сначала выполните поиск во вкладке Retriever · RAGAS с теми же настройками."
+      ? "Generation использует настройки Retriever. При Online недостающая выдача будет построена и сохранена."
       : get("source").value === "gold"
       ? "Проверка генерации на размеченных абзацах. Поиск и Qdrant не требуются."
       : "Cohere v4 · 1536 · Paragraph · Hybrid RRF k=1 · LLM Router · BGE Top-20 для general. В ответ попадает до 5 чанков и 8000 символов.";
@@ -1548,29 +1677,29 @@ function setupGeneration(cases) {
     update();
   }
   function filter() {
-    const lang = get("lang").value, topic = get("topic").value;
-    candidates = get("source").value === "v2" ? v2Cases : cases.filter(c => (!lang || lang === c.language) &&
-      (!topic || (topic === "tariff") === (c.kind === "tariff")));
+    candidates = get("source").value === "v2" ? v2Cases : cases;
     get("question").replaceChildren(...candidates.map(c => new Option(c.id + " · " + c.question, c.id)));
     reset();
   }
-  function metricChart(generation, retrieval, k) {
-    const metrics = [
-      ["Context Precision@" + k, retrieval?.context_precision],
-      ["Context Recall@" + k, retrieval?.context_recall],
-      ["Faithfulness", generation.faithfulness],
-      ["Answer Relevancy", generation.relevancy],
-      ["Factual Correctness", generation.factual_correctness],
-    ];
+  function metricChart(generation, retrieval, k, comparison = null) {
+    const values = (g, r) => [r?.context_precision, r?.context_recall, g.faithfulness, g.relevancy,
+      g.factual_precision, g.factual_recall, g.factual_correctness];
+    const names = ["Context Precision", "Context Recall", "Faithfulness", "Answer Relevancy",
+      "Factual Precision", "Factual Recall", "Factual Correctness"];
+    const series = [{k, values:values(generation, retrieval)}];
+    if (comparison) series.push({k:comparison.k, values:values(comparison.generation, comparison.retrieval)});
+    const metrics = names.map((name, i) => [name, series[0].values[i]]);
     const wrapper = node("div", null, "generation-radar");
     const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", "0 0 240 240");
+    svg.setAttribute("viewBox", "-55 -15 350 270");
     svg.setAttribute("role", "img");
-    svg.setAttribute("aria-label", metrics.map(([name, value]) => name + ": " + fmt(value)).join(", "));
+    svg.setAttribute("aria-label", series.map(s => "Top-" + s.k + ": " +
+      names.map((name, i) => name + " " + fmt(s.values[i])).join(", ")).join("; "));
     function shape(tag, attrs) {
       const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
       for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
       svg.append(el);
+      return el;
     }
     const point = (i, value) => {
       const angle = -Math.PI / 2 + i * 2 * Math.PI / metrics.length;
@@ -1583,19 +1712,70 @@ function setupGeneration(cases) {
       const [x, y] = point(i, 1);
       shape("line", {x1: 120, y1: 120, x2: x, y2: y, class: "radar-axis"});
     });
-    if (metrics.every(([, value]) => Number.isFinite(value))) {
-      shape("polygon", {points: metrics.map(([, value], i) => point(i, Math.max(0, Math.min(1, value))).join(",")).join(" "), class: "radar-fill"});
+    for (const s of series) {
+      const colorClass = s.k === 5 || s.k === "5" ? "radar-top5" : "radar-top10";
+      if (s.values.every(Number.isFinite)) {
+        shape("polygon", {points: s.values.map((value, i) => point(i, Math.max(0, Math.min(1, value))).join(",")).join(" "),
+          class: "radar-fill " + colorClass});
+      }
+      s.values.forEach((value, i) => {
+        if (!Number.isFinite(value)) return;
+        const [x, y] = point(i, Math.max(0, Math.min(1, value)));
+        shape("circle", {cx:x, cy:y, r:4, class:"radar-point " + colorClass});
+      });
     }
-    metrics.forEach(([, value], i) => {
-      if (!Number.isFinite(value)) return;
-      const [x, y] = point(i, Math.max(0, Math.min(1, value)));
-      shape("circle", {cx: x, cy: y, r: 4, class: "radar-point"});
+    const axisLabels = ["Ctx P", "Ctx R", "Faithfulness", "Relevancy", "Fact P", "Fact R", "F1"];
+    axisLabels.forEach((label, i) => {
+      const [x, y] = point(i, 1.17);
+      const anchor = Math.abs(x - 120) < 1 ? "middle" : x > 120 ? "start" : "end";
+      shape("text", {x, y: y + 4, "text-anchor": anchor, class: "radar-label"}).textContent = label;
     });
-    const legend = node("ol", null, "radar-legend");
-    for (const [name, value] of metrics) legend.append(node("li", name + " · " + fmt(value)));
+    const legend = node("div", null, "radar-legend");
+    for (const s of series) {
+      const section = node("div", null, s.k == 5 ? "radar-legend-top5" : "radar-legend-top10");
+      section.append(node("strong", "Top-" + s.k));
+      const list = node("ol");
+      names.forEach((name, i) => list.append(node("li", name + " · " + fmt(s.values[i]))));
+      section.append(list); legend.append(section);
+    }
     wrapper.append(svg, legend);
-    if (metrics.some(([, value]) => !Number.isFinite(value))) wrapper.append(node("p", "Для построения пятиугольника нужны все пять оценок. Прочерк означает, что оценки нет в кеше.", "muted"));
+    if (series.some(s => s.values.some(v => !Number.isFinite(v)))) wrapper.append(node("p", "Для замкнутого контура нужны все пять оценок. Прочерк означает, что оценки нет в кеше.", "muted"));
     return wrapper;
+  }
+  function appendFactualTrace(parent, c, source, k = 10) {
+    const box = node("details"), controls = node("div", null, "actions"), output = node("div");
+    box.append(node("summary", "Диагностика Factual Correctness"));
+    const judge = document.createElement("select");
+    judge.setAttribute("aria-label", "Судья диагностики");
+    judge.append(new Option("Luna", "global.openai.gpt-6-luna"),
+      new Option("Sonnet 4.6", "eu.anthropic.claude-sonnet-4-6"),
+      new Option("Opus 4.6", "eu.anthropic.claude-opus-4-6-v1"),
+      new Option("Astra 6.3", "global.openai.gpt-6.3-astra"),
+      new Option("Opus 5.6", "global.anthropic.claude-opus-5-6"));
+    if (get("judge").value) judge.value = get("judge").value;
+    const view = node("button", "Показать кеш"), run = node("button", "Разобрать ответ · платно");
+    view.type = run.type = "button";
+    async function load(online) {
+      view.disabled = run.disabled = judge.disabled = true;
+      output.replaceChildren(node("p", "Загрузка…", "muted"));
+      try {
+        const data = await rootRequest("/api/generation/factual-trace", {method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({id:c.id, source, k, online, judge:judge.value, ...modelOptions(), dataset:get("dataset").value,
+            retriever_config:source === "v2" ? readRetrieverSettings("gen", k) : undefined,
+            strategy:get("strategy").value, reranker:get("reranker").value})});
+        output.replaceChildren();
+        if (Number.isFinite(data.score)) output.append(node("p", "F1 · " + fmt(data.score)));
+        if (data.error) output.append(node("p", data.error, "error"));
+        const titles = ["Прямая оценка фактов судьёй"];
+        for (const [i, step] of (data.steps || []).entries()) {
+          output.append(node("h4", titles[i] || step.schema), node("pre", JSON.stringify(step.output, null, 2)));
+        }
+      } catch (error) { output.replaceChildren(node("p", error.message, "error")); }
+      finally { view.disabled = run.disabled = judge.disabled = false; }
+    }
+    view.onclick = () => load(false);
+    run.onclick = () => load(true);
+    controls.append(judge, view, run); box.append(controls, output); parent.append(box);
   }
   function display(c, result, results) {
     const card = node("details", null, "panel");
@@ -1608,8 +1788,8 @@ function setupGeneration(cases) {
         ? fmt(values.reduce((a,b) => a + b, 0) / values.length) + " · n = " + values.length : "—";
       scores.push(title + " " + fmt(result.scores[key]));
     }
-    scores.push("Factual Correctness (F1) " + fmt(result.scores.factual_correctness));
-    card.append(node("p", scores.join("   ·   ")),
+    if (get("mode").value !== "generate") card.append(node("p", scores.join("   ·   ")));
+    card.append(
       node("p", "Генератор " + result.model + " · Судья " + result.judge +
         (result.route ? " · " + result.route : ""), "muted"),
       node("p", result.answer || "Ответа в кеше пока нет."));
@@ -1624,24 +1804,91 @@ function setupGeneration(cases) {
       }
       card.append(context);
     }
+    if (result.answer && get("mode").value !== "generate") appendFactualTrace(card, c, get("source").value);
     get("results").append(card);
   }
+  function modelRadar(data) {
+    const axes = [["Faithfulness", "faithfulness"], ["Relevancy", "relevancy"],
+      ["Fact Precision", "factual_precision"], ["Fact Recall", "factual_recall"],
+      ["Factual F1", "factual_correctness"]];
+    const wrapper = node("div", null, "generation-radar");
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "-55 -15 350 270");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Сравнение сохранённых моделей");
+    function shape(tag, attrs) {
+      const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
+      svg.append(el); return el;
+    }
+    function point(i, value) {
+      const angle = -Math.PI / 2 + i * 2 * Math.PI / axes.length;
+      return [120 + 90 * value * Math.cos(angle), 120 + 90 * value * Math.sin(angle)];
+    }
+    for (const v of [.25, .5, .75, 1]) {
+      shape("polygon", {points:axes.map((_, i) => point(i, v).join(",")).join(" "), class:"radar-grid"});
+    }
+    axes.forEach(([label], i) => {
+      const [x, y] = point(i, 1);
+      shape("line", {x1:120, y1:120, x2:x, y2:y, class:"radar-axis"});
+      const [lx, ly] = point(i, 1.17);
+      shape("text", {x:lx, y:ly + 4, "text-anchor":Math.abs(lx - 120) < 1 ? "middle" : lx > 120 ? "start" : "end", class:"radar-label"}).textContent = label;
+    });
+    const legend = node("div", null, "radar-legend");
+    data.series.forEach((series, index) => {
+      const values = axes.map(([, key]) => series.scores[key]);
+      if (values.every(Number.isFinite)) {
+        shape("polygon", {points:values.map((v, i) => point(i, Math.max(0, Math.min(1, v))).join(",")).join(" "),
+          class:"radar-fill model-series-" + index});
+      }
+      values.forEach((v, i) => {
+        if (!Number.isFinite(v)) return;
+        const [x, y] = point(i, Math.max(0, Math.min(1, v)));
+        shape("circle", {cx:x, cy:y, r:3.5, class:"radar-point model-series-" + index});
+      });
+      const section = node("div", null, "model-series-" + index);
+      section.append(node("strong", series.label));
+      const list = node("ol");
+      axes.forEach(([label], i) => list.append(node("li", label + " · " + fmt(values[i]))));
+      section.append(list); legend.append(section);
+    });
+    wrapper.append(svg, legend);
+    return wrapper;
+  }
+  get("compare-models").onclick = async () => {
+    const button = get("compare-models"), status = get("model-status"), chart = get("model-chart");
+    button.disabled = true; status.textContent = "Чтение кеша…"; chart.replaceChildren();
+    try {
+      const data = await rootRequest("/api/generation/model-comparison?dataset=" + encodeURIComponent(get("dataset").value));
+      status.textContent = data.count ? "Общие вопросы · n = " + data.count + " · судья " + data.judge +
+        " · Relevancy " + data.relevancy_version :
+        "Нет сопоставимых сохранённых прогонов для выбранного набора.";
+      if (data.count) chart.append(modelRadar(data));
+    } catch (error) { status.textContent = error.message; }
+    finally { button.disabled = false; }
+  };
   function drawChart() {
     const k = get("chart-k").value, selected = get("chart-question").value;
     const items = selected === "average" ? chartResults : chartResults.filter(item => item.case.id === selected);
-    const mean = (group, key) => {
-      const values = items.map(item => item.byK[k]?.[group]?.[key]).filter(Number.isFinite);
-      return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
-    };
-    const generation = {faithfulness: mean("scores", "faithfulness"), relevancy: mean("scores", "relevancy"),
-      factual_correctness: mean("scores", "factual_correctness")};
-    const retrieval = {context_precision: mean("retrievalScores", "context_precision"), context_recall: mean("retrievalScores", "context_recall")};
-    get("chart").replaceChildren(metricChart(generation, retrieval, k));
+    function dataFor(topK) {
+      const mean = (group, key) => {
+        const values = items.map(item => item.byK[topK]?.[group]?.[key]).filter(Number.isFinite);
+        return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+      };
+      const generation = {faithfulness: mean("scores", "faithfulness"), relevancy: mean("scores", "relevancy"),
+        factual_precision: mean("scores", "factual_precision"), factual_recall: mean("scores", "factual_recall"),
+        factual_correctness: mean("scores", "factual_correctness")};
+      const retrieval = {context_precision: mean("retrievalScores", "context_precision"), context_recall: mean("retrievalScores", "context_recall")};
+      return {generation, retrieval, k:topK};
+    }
+    const first = dataFor(k === "both" ? 5 : k);
+    const second = k === "both" ? dataFor(10) : null;
+    get("chart").replaceChildren(metricChart(first.generation, first.retrieval, first.k, second));
   }
   function displayV2(c, byK) {
     const card = node("details", null, "panel");
     card.append(node("summary", c.id + " · " + c.question));
-    for (const k of [5, 10]) {
+    for (const k of runKs) {
       const result = byK[k], detail = node("details");
       detail.append(node("summary", "Top-" + k + " · ответ и контекст"), node("p", result.answer || "Ответа в кеше пока нет."));
       if (result.error) detail.append(node("p", result.error, "error"));
@@ -1650,9 +1897,11 @@ function setupGeneration(cases) {
         article.append(node("small", p.label + " " + p.source + " · стр. " + p.pages.join(", "), "muted"), node("p", p.text));
         detail.append(article);
       }
+      if (result.answer && get("mode").value !== "generate") appendFactualTrace(detail, c, "v2", k);
       card.append(detail);
     }
     get("results").append(card);
+    if (get("mode").value === "generate") return;
     chartResults.push({case:c, byK});
     renderTable();
     const choice = get("chart-question").value;
@@ -1665,23 +1914,23 @@ function setupGeneration(cases) {
     const table = node("table"), head = node("tr"), body = node("tbody");
     const fields = [["Context Recall", "retrievalScores", "context_recall"], ["Context Precision", "retrievalScores", "context_precision"],
       ["Faithfulness", "scores", "faithfulness"], ["Answer Relevancy", "scores", "relevancy"],
+      ["Factual Precision", "scores", "factual_precision"], ["Factual Recall", "scores", "factual_recall"],
       ["Factual Correctness (F1)", "scores", "factual_correctness"]];
-    for (const title of ["Вопрос", ...[5, 10].flatMap(k => fields.map(([name]) => name + "@" + k))]) head.append(node("th", title));
+    for (const title of ["Вопрос", ...runKs.flatMap(k => fields.map(([name]) => name + "@" + k))]) head.append(node("th", title));
     const average = node("tr"); average.append(node("th", "Среднее"));
-    for (const k of [5, 10]) for (const [, group, key] of fields) {
+    for (const k of runKs) for (const [, group, key] of fields) {
       const values = chartResults.map(item => item.byK[k]?.[group]?.[key]).filter(Number.isFinite);
       average.append(node("td", values.length ? fmt(values.reduce((a, b) => a + b, 0) / values.length) + " · n=" + values.length : "—"));
     }
     body.append(average);
     for (const item of chartResults) {
       const row = node("tr"); row.append(node("td", item.case.id));
-      for (const k of [5, 10]) for (const [, group, key] of fields) row.append(node("td", fmt(item.byK[k]?.[group]?.[key])));
+      for (const k of runKs) for (const [, group, key] of fields) row.append(node("td", fmt(item.byK[k]?.[group]?.[key])));
       body.append(row);
     }
     table.append(head, body); get("table").replaceChildren(table); get("table-panel").hidden = false;
   }
   get("chart-question").onchange = get("chart-k").onchange = drawChart;
-  get("lang").onchange = get("topic").onchange = filter;
   async function rootRequest(url, options) {
     const response = await fetch(url, options), data = await response.json();
     if (!response.ok) throw new Error(data.error || "Ошибка запроса.");
@@ -1699,13 +1948,29 @@ function setupGeneration(cases) {
     } catch (error) { if (seq === datasetRequest && get("source").value === "v2") get("status").textContent = error.message; }
   }
   get("source").onchange = filter;
-  get("dataset").onchange = loadDataset;
+  get("dataset").onchange = () => {
+    get("model-status").textContent = "";
+    get("model-chart").replaceChildren();
+    loadDataset();
+  };
   get("strategy").onchange = get("reranker").onchange = get("size").onchange = get("question").onchange = reset;
+  get("generator").onchange = get("judge").onchange = get("run-k").onchange = get("prompt").onchange = reset;
+  document.addEventListener("retriever-settings-changed", event => {
+    if (event.detail === "gen") reset();
+  });
+  get("mode").onchange = reset;
   get("online").onchange = update;
   get("stop").onclick = () => { stopped = true; get("status").textContent = "Остановка после текущего вопроса…"; };
   get("run").onclick = async () => {
     const selected = selection(), results = [], online = get("online").checked;
     const source = get("source").value;
+    const generateOnly = get("mode").value === "generate";
+    const selectionK = get("run-k").value;
+    runKs = selectionK === "both" ? [5, 10] : [Number(selectionK)];
+    get("chart-k").replaceChildren(
+      ...(runKs.length === 2 ? [new Option("Top-5 и Top-10", "both")] : []),
+      ...runKs.map(k => new Option("Top-" + k, String(k))));
+    get("chart-k").value = runKs.length === 2 ? "both" : String(runKs[0]);
     stopped = false;
     get("controls").disabled = get("run").disabled = true;
     get("stop").disabled = false;
@@ -1718,31 +1983,34 @@ function setupGeneration(cases) {
         get("status").textContent = c.id + " · " + (results.length + 1) + " из " + selected.length;
         if (source === "v2") {
           const byK = {};
-          for (const k of [5, 10]) {
+          for (const k of runKs) {
             get("status").textContent = c.id + " · Top-" + k + " · " + (results.length + 1) + " из " + selected.length;
             const data = await rootRequest("/api/generation", {method:"POST", headers:{"Content-Type":"application/json"},
-              body: JSON.stringify({id:c.id, source, k, online, dataset:get("dataset").value, strategy:get("strategy").value, reranker:get("reranker").value})});
-            try {
+              body: JSON.stringify({id:c.id, source, k, online, generate_only:generateOnly, ...modelOptions(),
+                dataset:get("dataset").value, retriever_config:readRetrieverSettings("gen", k)})});
+            const contextMetrics = retrieverMetrics("gen");
+            if (!generateOnly && contextMetrics.length) try {
               const retrieval = await rootRequest("/api/ragas-retriever", {method:"POST", headers:{"Content-Type":"application/json"},
-                body: JSON.stringify({id:c.id, k, metrics:["context_precision", "context_recall"], online:false,
-                  dataset:get("dataset").value, pipeline:"decomposed", strategy:get("strategy").value, reranker:get("reranker").value})});
+                body: JSON.stringify({id:c.id, k, metrics:contextMetrics, online:online && !data.error,
+                  dataset:get("dataset").value, retriever_config:readRetrieverSettings("gen", k)})});
               data.retrievalScores = retrieval.scores;
             } catch (_) { data.retrievalScores = {}; }
             byK[k] = data;
             if (data.error) break;
           }
-          for (const k of [5, 10]) byK[k] ||= {scores:{}, retrievalScores:{}};
-          results.push(byK[10]); displayV2(c, byK);
+          for (const k of runKs) byK[k] ||= {scores:{}, retrievalScores:{}};
+          const summaryK = runKs[runKs.length - 1];
+          results.push(byK[summaryK]); displayV2(c, byK);
           for (const key of Object.keys(metrics)) {
             const values = results.map(r => r.scores?.[key]).filter(Number.isFinite);
-            get(key).textContent = values.length ? fmt(values.reduce((a,b) => a+b, 0) / values.length) + " · n = " + values.length + " · Top-10" : "—";
+            get(key).textContent = values.length ? fmt(values.reduce((a,b) => a+b, 0) / values.length) + " · n = " + values.length + " · Top-" + summaryK : "—";
           }
-          const error = byK[5].error || byK[10].error;
+          const error = runKs.map(k => byK[k].error).find(Boolean);
           if (error) { get("status").textContent = c.id + " · " + error; return; }
           continue;
         }
         const data = await request("/api/generation", {method:"POST", headers:{"Content-Type":"application/json"},
-          body: JSON.stringify({id:c.id, source, online})});
+          body: JSON.stringify({id:c.id, source, online, generate_only:generateOnly, ...modelOptions()})});
         results.push(data);
         display(c, data, results);
         if (data.error) { get("status").textContent = c.id + " · " + data.error; return; }
@@ -1766,7 +2034,7 @@ function setupGeneration(cases) {
   const get = id => elements["ragas-" + id];
   let questions = [], stopped = false, busy = false;
   const titles = {context_precision:"Context Precision", context_recall:"Context Recall"};
-  const chosen = () => [...get("metrics").querySelectorAll("input:checked")].map(x => x.value);
+  const chosen = retrieverMetrics;
   function refresh() {
     const limit = get("limit");
     limit.setCustomValidity(limit.value && (!Number.isInteger(Number(limit.value)) || Number(limit.value) < 1 || Number(limit.value) > questions.length)
@@ -1783,8 +2051,9 @@ function setupGeneration(cases) {
     if (!key) return;
     get("context-status").textContent = "Загрузка…";
     try {
-      const params = new URLSearchParams({dataset:get("dataset").value, id:key, reranker:get("reranker").value, pipeline:get("pipeline").value, strategy:get("strategy").value});
-      const response = await fetch("/api/ragas-context?" + params);
+      const params = new URLSearchParams({dataset:get("dataset").value, id:key,
+        config:JSON.stringify(readRetrieverSettings("ragas", get("k").value))});
+      const response = await fetch("/api/shared-context?" + params);
       const data = await response.json();
       if (sequence !== contextRequest) return;
       if (!response.ok) throw new Error(data.error || "Не удалось загрузить выдачу");
@@ -1869,23 +2138,32 @@ function setupGeneration(cases) {
   get("reranker").onchange = refreshRagasContext;
   get("strategy").onchange = refreshRagasContext;
   get("pipeline").onchange = () => { refresh(); refreshRagasContext(); };
-  for (const id of ["online","metrics"]) get(id).onchange = refresh;
+  document.addEventListener("retriever-settings-changed", event => {
+    if (event.detail === "ragas") {
+      if (get("run-k").value !== "both") get("k").value = get("run-k").value;
+      refresh(); refreshRagasContext();
+    }
+  });
+  get("online").onchange = refresh;
   get("limit").oninput = refresh;
   get("k").onchange = () => { refresh(); showContext(); };
   get("stop").onclick = () => { stopped = true; get("status").textContent = "Остановка после текущего вопроса…"; };
   get("run").onclick = async () => {
     const selected = chosen(), online = get("online").checked;
-    const ks = [5, 10];
+    const ks = get("run-k").value === "both" ? [5, 10] : [Number(get("run-k").value)];
     const columns = selected.flatMap(metric => ks.map(k => ({metric, k})));
     const batch = questions.slice(0, get("limit").value ? Number(get("limit").value) : questions.length);
     const table = node("table"), head = node("tr"), body = node("tbody");
-    for (const name of ["Вопрос", ...columns.map(x => titles[x.metric] + "@" + x.k), "Hit@10", "Complete@10", "Max(Recall@5, Complete@5)", "Max(Recall@10, Complete@10)"]) head.append(node("th", name));
+    for (const name of ["Вопрос", ...columns.map(x => titles[x.metric] + "@" + x.k), "Hit@10", "Complete@10",
+      ...ks.map(k => "Max(Recall@" + k + ", Complete@" + k + ")")]) head.append(node("th", name));
     table.append(head, body); get("results").replaceChildren(table);
     const values = Object.fromEntries(columns.map(x => [x.metric + "@" + x.k, []]));
     const retrievalValues = {hit_at_10: [], complete_at_10: []};
     const maxValues = {5: [], 10: []};
     busy = true; stopped = false; get("stop").disabled = false;
-    for (const id of ["dataset","pipeline","strategy","reranker","limit","k","online","metrics"]) get(id).disabled = true;
+    const settingsGrid = get("pipeline").closest(".gen-grid");
+    settingsGrid.inert = true;
+    for (const id of ["dataset","pipeline","strategy","reranker","limit","run-k","k","online"]) get(id).disabled = true;
     refresh();
     try {
       for (const [index, q] of batch.entries()) {
@@ -1898,7 +2176,8 @@ function setupGeneration(cases) {
           if (stopped) break;
           get("status").textContent = q.id + " · Top-" + k + " · " + (index+1) + " / " + batch.length;
           const response = await fetch("/api/ragas-retriever", {method:"POST",headers:{"Content-Type":"application/json"},
-            body:JSON.stringify({id:q.id,k,metrics:selected,online,dataset:get("dataset").value,reranker:get("reranker").value,pipeline:get("pipeline").value,strategy:get("strategy").value})});
+            body:JSON.stringify({id:q.id,k,metrics:selected,online,dataset:get("dataset").value,
+              retriever_config:readRetrieverSettings("ragas", k)})});
           const data = await response.json();
           if (!response.ok) throw new Error(data.error || "Ошибка запроса");
           if (data.error) throw new Error(q.id + " · " + data.error);
@@ -1940,8 +2219,9 @@ function setupGeneration(cases) {
       get("status").textContent = stopped ? "Остановлено" : "Готово. Прочерк означает отсутствие оценки или данных выдачи для расчёта.";
     } catch (e) { get("status").textContent = e.message; }
     finally {
+      settingsGrid.inert = false;
       busy = false; get("stop").disabled = true;
-      for (const id of ["dataset","pipeline","strategy","reranker","limit","k","online","metrics"]) get(id).disabled = false;
+      for (const id of ["dataset","pipeline","strategy","reranker","limit","run-k","k","online"]) get(id).disabled = false;
       get("online").checked = false; refresh();
     }
   };

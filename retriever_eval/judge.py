@@ -10,7 +10,7 @@ def judge_model():
 
 def judge_key(model):
     if ".openai." in model:
-        return os.getenv("BEDROCK_KEY") or os.getenv("AWS_BEARER_TOKEN_BEDROCK")
+        return os.getenv("BEDROCK_KEY", "").strip()
     return os.getenv("OPENAI_API_KEY")
 
 
@@ -19,7 +19,7 @@ def judge_client(model):
     if ".openai." in model:
         key = judge_key(model)
         if not key:
-            raise ValueError("Укажите BEDROCK_KEY или AWS_BEARER_TOKEN_BEDROCK.")
+            raise ValueError("Укажите BEDROCK_KEY.")
         region = os.getenv("BEDROCK_REGION") or "eu-north-1"
         return AsyncOpenAI(api_key=key, base_url=f"https://bedrock-runtime.{region}.amazonaws.com/openai/v1",
                            timeout=120, max_retries=1)

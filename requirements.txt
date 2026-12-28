@@ -4,7 +4,6 @@ langchain-openai
 langchain-community
 qdrant_client
 rank_bm25
-boto3
 requests
 simplemma>=2.0,<3
 unidecode

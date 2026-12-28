@@ -23,7 +23,7 @@ class GeneratedAnswer:
 
 
 def generate_answer(
-    question: str, context: BuiltContext, model: BaseChatModel
+    question: str, context: BuiltContext, model: BaseChatModel, *, system_instructions: str = ""
 ) -> GeneratedAnswer:
     """Answer from the context and return the sources cited in the answer."""
     if not context.text.strip():
@@ -35,7 +35,9 @@ def generate_answer(
                 "Answer using only the supplied context. Cite supporting passages "
                 "using their labels, such as [1]. If the context does not contain "
                 "the answer, say that there is insufficient information. Answer in "
-                "the language of the user's question.",
+                "the language of the user's question." + (
+                    "\n\n" + system_instructions if system_instructions else ""
+                ),
             ),
             (
                 "human",

@@ -39,8 +39,8 @@ class StatisticsCache:
             settings["semantic_input"] = "original"
         if method.endswith("_stanza_llm"):
             from vector_store.stanza_romanian import stanza_cache_version
-            settings.update(prompt=sha256(LEMMA_PROMPT.encode()).hexdigest(),
-                            llm=os.getenv("OPENAI_CHAT_MODEL") or "gpt-4.1-mini",
+            from .bedrock_expansion import expansion_version
+            settings.update(expansion=expansion_version(LEMMA_PROMPT),
                             stanza=stanza_cache_version())
         return json.dumps(settings, sort_keys=True)
 

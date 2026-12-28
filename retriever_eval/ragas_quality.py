@@ -14,7 +14,7 @@ NAMES = ("context_precision", "context_recall", "context_entity_recall")
 CHUNKS_PER_SUBQUESTION = 6
 K_CHUNKS_PER_SUBQUESTION = 3
 RETRIEVAL_PER_SUBQUESTION = 10
-CHUNK_STRATEGIES = ("paragraph", "section", "section_with_parent", "sliding_window", "semantic", "semantic_080")
+CHUNK_STRATEGIES = ("paragraph", "section_with_parent", "sliding_window", "semantic", "semantic_080")
 
 
 @lru_cache(maxsize=6)
@@ -284,13 +284,13 @@ async def score(name, sample, model):
 
 def snapshot_fingerprint(question, config, preprocessing):
     from vector_store.stanza_romanian import stanza_cache_version
+    from .bedrock_expansion import expansion_version
     if preprocessing == "current":
         from .query_expansion import LEMMA_PROMPT
-        version = sha256(LEMMA_PROMPT.encode()).hexdigest()
+        version = expansion_version(LEMMA_PROMPT)
         return sha256(json.dumps([question, config, version, stanza_cache_version()], sort_keys=True).encode()).hexdigest()
     from .test_bm25_expansion import EXPERIMENT_PROMPT
-    version = [os.getenv("OPENAI_CHAT_MODEL") or "gpt-4.1-mini",
-               sha256(EXPERIMENT_PROMPT.encode()).hexdigest(), stanza_cache_version()]
+    version = [expansion_version(EXPERIMENT_PROMPT), stanza_cache_version()]
     return sha256(json.dumps([question, config, preprocessing, version], sort_keys=True).encode()).hexdigest()
 
 

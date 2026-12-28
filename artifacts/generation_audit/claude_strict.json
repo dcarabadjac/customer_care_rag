@@ -1,0 +1,533 @@
+{
+  "pilot-001": {
+    "model": "global.anthropic.claude-opus-5-6",
+    "judge": "global.openai.gpt-6-luna",
+    "passages": [
+      {
+        "label": "[1]",
+        "id": "4f448b66ad7238aca1532dfaa06c3617487c0a35babbc47dd130172de0959c21",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-premium-15-06-26.pdf",
+        "pages": [
+          1,
+          2,
+          3
+        ],
+        "text": "Categoria: Premium. Pachet: Start. A9: Serviciul „SMS-notificări”(6): taxa de abonare, taxa de modificare a condițiilor, taxa lunară de deservire, taxa de reactivare a serviciului (3) — 15 Mesaje SMS\nValoare: Gratuit\nNota (6): Serviciul este inclus în pachet și se activează în momentul deschiderii și/sau modificării contului de card și/sau emiterii/reemiterii cardului în conformitate cu condițiile de prestare a serviciului „SMS-notificări” și a altor mesaje de notificare. Costul mesajului adițional 0,50 MDL/per SMS. Pentru dezactivarea sau modificarea condițiilor trebuie să depuneți o cerere la sucursala Băncii, sau puteți modifica condițiile și prin intermediul MICB Mobile banking.\nNota (3): Se achită la alimentarea contului de card. În cazul expedierii cardului peste hotare, taxa serviciului pentru livrare se achită suplimentar."
+      },
+      {
+        "label": "[2]",
+        "id": "fbadd717157e589ee6deb0115015ec50fa6997c898a4f67e740d8f70085dc922",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          4
+        ],
+        "text": "5. Abonarea la Serviciul “SMS-Notificări”\nDacă în momentul Abonării Clientul deţine deja un Abonament, la înregistrarea noului Abonament este necesar de indicat Numărul de telefon identic cu cel înregistrat pentru Abonamentul(ele) existent(e). Notă Setarea numărului de telefon SMS de către client prin intermediul Sistemelui “MICB Mobile Banking”, nu subscrie clientul la mesaje de tip SMS OTP. 5.3. În cazul în care Clientul deține mai multe carduri atașate la un singur cont, abonarea la Serviciul “SMS-notificări“ pentru cont se va efectua concomitent pentru toate cardurile personale aferente contului respectiv. 5.4. Din momentul Abonării la Serviciu, Clientul dobândeşte statutul de Abonat la Serviciu. 5.5. În momentul Abonării, Banca va efectua perceperea Taxei de abonare la Serviciu în conformitate cu modalitatea descrisă în cap. 8."
+      },
+      {
+        "label": "[3]",
+        "id": "29b3af455904f3d49cac9bc88c4349ef275648055c8c6925f17d29490c541aff",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-general-15-06-26.pdf",
+        "pages": [
+          1,
+          2
+        ],
+        "text": "Categoria: General. Pachet: Neon. A6: Serviciul „SMS-notificări”(3): taxa de abonare, taxa de modificare a condițiilor, taxa lunară de deservire, taxa de reactivare a serviciului(4): — 25 Mesaje SMS\nValoare: 15 MDL\nNota (3): Serviciul este inclus în pachet și se activează în momentul deschiderii și/sau modificării contului de card și/sau emiterii/reemiterii cardului în conformitate cu condițiile de prestare a serviciului „SMS-notificări” și a altor mesaje de notificare. Costul mesajului adițional 0,50 MDL/per SMS. Pentru dezactivarea sau modificarea condițiilor trebuie să depuneți o cerere la sucursala Băncii, sau puteți modifica condițiile și prin intermediul MICB Mobile banking.\nNota (4): Se achită la alimentarea contului de card."
+      },
+      {
+        "label": "[4]",
+        "id": "607683b00ba0842de5705ea2f9a08bd386fbb968a2600cc1f183115a8b6301a0",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          2
+        ],
+        "text": "2. Noţiunile utilizate\nBC „Moldindconbank” S.A. Condiţiile de prestare a Serviciului „SMS-notificări” și a altor mesaje de notificare • Serviciul „SMS-notificări” – serviciu de informare a clienţilor prin intermediul mesajelor SMS expediate la telefonul mobil cu privire la tranzacţiile efectuate cu cardul de plată şi pe contul de card, în conformitate cu prezentele Condiții de prestare și Tarifele în vigoare. • Bancă – BC „Moldindconbank” S.A.; • Client – Deţinătorul Cardului. • Abonat – Clientul care este abonat la Serviciul „SMS-notificări”. • Abonament – totalitatea relaţiilor reglementate dintre Abonat şi Bancă aferente Serviciului, precum şi înregistrarea parametrilor şi statutului acestei relaţii referitoare la un Cont de card sau un Card secundar. • Număr de telefon SMS – numărul de telefon mobil indicat în cadrul operaţiunii de abonare sau modificare a Abonamentului, pe care Abonatul solicită Banca să transmită Mesaje SMS, cu condiţia că acest număr de telefon este gestionat de unul din următorii operatori de telefonie mobilă: Moldcell (ÎM „Moldcell” S.A.), Orange („Orange Moldova” S.A.) , Unite („Moldtelecom” S.A.) precum și pentru numerele de telefon internaționale din"
+      },
+      {
+        "label": "[5]",
+        "id": "c01c77710227670f29ce55db9dc6431adfb4e54bc53cc1c229050c40d3b255b9",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-general-15-06-26.pdf",
+        "pages": [
+          1,
+          2
+        ],
+        "text": "Categoria: General. Pachet: Neon. A6: Serviciul „SMS-notificări”(3): taxa de abonare, taxa de modificare a condițiilor, taxa lunară de deservire, taxa de reactivare a serviciului(4): — 15 Mesaje SMS\nValoare: 10 MDL\nNota (3): Serviciul este inclus în pachet și se activează în momentul deschiderii și/sau modificării contului de card și/sau emiterii/reemiterii cardului în conformitate cu condițiile de prestare a serviciului „SMS-notificări” și a altor mesaje de notificare. Costul mesajului adițional 0,50 MDL/per SMS. Pentru dezactivarea sau modificarea condițiilor trebuie să depuneți o cerere la sucursala Băncii, sau puteți modifica condițiile și prin intermediul MICB Mobile banking.\nNota (4): Se achită la alimentarea contului de card."
+      },
+      {
+        "label": "[6]",
+        "id": "8a80a4701638d873fae80e8f7c2b616e511bcb93da3763ba0759d5cb148c99e8",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          1
+        ],
+        "text": "1. Prevederi generale\n1.4. Client eligibil pentru utilizarea Serviciului “SMS-notificări” și a altor mesaje de notificare este orice persoană fizică care deţine în Bancă un cont de card de care este ataşat un card activ sau orice persoană fizică care deţine un card secundar activ sau orice persoană fizică care dorește să deschidă un cont de card. 1.5. Pentru informaţii suplimentare despre Serviciul „SMS-notificări”, Abonatul poate accesa pagina web a Băncii sau la numărul de telefon /+373/ 22 71-71-71."
+      },
+      {
+        "label": "[7]",
+        "id": "ac1143fabf68585b004a564103679ef693461aa039cbee33882a0822b4239143",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-general-15-06-26.pdf",
+        "pages": [
+          1,
+          2
+        ],
+        "text": "Categoria: General. Pachet: Gold. A6: Serviciul „SMS-notificări”(3): taxa de abonare, taxa de modificare a condițiilor, taxa lunară de deservire, taxa de reactivare a serviciului(4): — 25 Mesaje SMS\nValoare: 15 MDL\nNota (3): Serviciul este inclus în pachet și se activează în momentul deschiderii și/sau modificării contului de card și/sau emiterii/reemiterii cardului în conformitate cu condițiile de prestare a serviciului „SMS-notificări” și a altor mesaje de notificare. Costul mesajului adițional 0,50 MDL/per SMS. Pentru dezactivarea sau modificarea condițiilor trebuie să depuneți o cerere la sucursala Băncii, sau puteți modifica condițiile și prin intermediul MICB Mobile banking.\nNota (4): Se achită la alimentarea contului de card."
+      },
+      {
+        "label": "[8]",
+        "id": "962e9d34a1d5ad454ec1b4cc41b99b7ab209ccc1c309926f662bd71c2a779d66",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          4
+        ],
+        "text": "6. Modificarea Abonamentului, Pachetului sau a Numărului de telefon SMS la Serviciul\n6.2.2. Utilizând un Card activ: prin intermediul bancomatelor (ATM-urilor) Băncii: a.1. după autentificarea reuşită prin introducerea corectă a codului PIN; a.2. prin selectarea operaţiunii respective în meniul bancomatului; a.3. dacă este necesară modificarea Pachetului – cu selectarea altui Pachet decât cel aplicat Abonamentului la momentul modificării; a.4. dacă este necesară modificarea Numărului de telefon SMS – cu indicarea Numărului de telefon SMS. Această acţiune se echivalează cu semnarea unei cereri scrise în nume propriu de modificare a Abonamentului pentru Serviciul „SMS-notificări”. 6.2.3. Prin intermediul Sistemului “MICB Mobile Banking”: a. după autentificarea cu succes în sistem, prin introducerea corectă a Codului de acces; ________________________________________________________________________________________________________ 4/7"
+      },
+      {
+        "label": "[9]",
+        "id": "ada7c9af5d2c7ad0016d877559dae2e3c112529190b00df5b4aeb5e1bcf7f7f5",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-social-si-salarial-15-06-26.pdf",
+        "pages": [
+          1,
+          2
+        ],
+        "text": "Categoria: Social, Salarial. Pachet: Gold. A7: Serviciul „SMS-notificări”(4): taxa de abonare, taxa de modificare a condițiilor, taxa lunară de deservire, taxa de reactivare a serviciului(5): — 25 Mesaje SMS\nValoare: 15 MDL\nNota (4): Serviciul este inclus în pachet și se activează în momentul deschiderii și/sau modificării contului de card și/sau emiterii/reemiterii cardului în conformitate cu condițiile de prestare a serviciului „SMS-notificări” și a altor mesaje de notificare. Costul mesajului adițional 0,50 MDL/per SMS. Pentru dezactivarea sau modificarea condițiilor trebuie să depuneți o cerere la sucursala Băncii, sau puteți modifica condițiile și prin intermediul MICB Mobile banking.\nNota (5): Se achită la alimentarea contului de card."
+      },
+      {
+        "label": "[10]",
+        "id": "391495bd51dfd34af2192c4c6dbae5794ff72dc81f2131f76a12909243443298",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          4
+        ],
+        "text": "6. Modificarea Abonamentului, Pachetului sau a Numărului de telefon SMS la Serviciul “SMS-Notificări” 6.1. Abonatul poate solicita modificarea Numărului de telefon SMS sau a Pachetului aplicat unui Abonament: 6.1.1. pentru Abonamentul înregistrat pentru un Cont de card/card 6.1.2. pentru Abonamentul înregistrat pentru un Card secundar 6.2. Abonatul poate solicita modificarea Pachetului sau Numărului de telefon SMS, prin una din următoarele modalităţi: 6.2.1. Pentru un Card valabil: prin depunerea unei cereri în formă scrisă de modificare a Abonamentului la una dintre subdiviziunile Băncii cu respectarea următoarelor condiţii: a. prezentarea actului de identitate valid; b. perfectarea formularului tip oferit de Bancă cu indicarea inclusiv a următoarelor date: c. cu semnarea formularului în nume propriu."
+      }
+    ],
+    "scores": {
+      "faithfulness": 1.0,
+      "relevancy": 0.9320749962115844,
+      "factual_correctness": 0.5714285714285715,
+      "factual_precision": 1.0,
+      "factual_recall": 0.4
+    },
+    "experiment_fingerprint": "0cedcfbbe667b68e69c18d0e799c96aa80300d367bb71caa368a8504196c3c82",
+    "answer": "**Activarea notificărilor SMS:** Serviciul este inclus în pachetul cardului și se activează în momentul deschiderii și/sau modificării contului de card și/sau al emiterii/reemiterii cardului [1][3][5][7][9]. Dacă la un singur cont sunt atașate mai multe carduri, abonarea se face concomitent pentru toate cardurile personale aferente contului [2].\n\n**Numărul de telefon pentru un nou abonament:** Trebuie indicat același număr de telefon ca cel înregistrat pentru abonamentul sau abonamentele existente [2].",
+    "factual_reference_hash": "945c7358ca82cd05e07fc3e5d0647d54635b68aa043a479d2437e6a71e186ed8",
+    "factual_judge_version": "direct-factual-v1",
+    "factual_judgment": {
+      "version": "direct-factual-v1",
+      "precision": 1.0,
+      "recall": 0.4,
+      "f1": 0.5714285714285715,
+      "supported_claims": 4,
+      "total_claims": 4,
+      "covered_facts": 2,
+      "required_facts": 5,
+      "judgment": {
+        "required_facts": [
+          {
+            "fact": "SMS notifications can be activated when opening or modifying the card account and/or issuing or reissuing the card.",
+            "covered": true,
+            "answer_quote": "se activează în momentul deschiderii și/sau modificării contului de card și/sau al emiterii/reemiterii cardului",
+            "reason": "The answer conveys the activation timing described in the reference."
+          },
+          {
+            "fact": "SMS notifications can be activated by selecting the corresponding option in the application when opening or modifying the card.",
+            "covered": false,
+            "answer_quote": "",
+            "reason": "The answer does not mention selecting the corresponding option in an application."
+          },
+          {
+            "fact": "SMS notifications can be activated at an ATM using an active card.",
+            "covered": false,
+            "answer_quote": "",
+            "reason": "The answer does not mention activation at an ATM."
+          },
+          {
+            "fact": "SMS notifications can be activated through MICB Mobile Banking.",
+            "covered": false,
+            "answer_quote": "",
+            "reason": "The answer does not say that the service can be activated through MICB Mobile Banking."
+          },
+          {
+            "fact": "If the client already has a subscription, the same telephone number must be indicated for the new subscription.",
+            "covered": true,
+            "answer_quote": "Trebuie indicat același număr de telefon ca cel înregistrat pentru abonamentul sau abonamentele existente",
+            "reason": "This directly conveys the required number for a new subscription."
+          }
+        ],
+        "answer_claims": [
+          {
+            "claim": "The service is included in the card package.",
+            "verdict": "supported",
+            "evidence_quote": "Serviciul este inclus în pachet",
+            "reason": "The supplied context explicitly states that the service is included in the package."
+          },
+          {
+            "claim": "The service activates when the card account is opened and/or modified and/or when the card is issued or reissued.",
+            "verdict": "supported",
+            "evidence_quote": "Serviciul este inclus în pachet și se activează în momentul deschiderii și/sau modificării contului de card și/sau emiterii/reemiterii cardului",
+            "reason": "The context gives the same activation timing."
+          },
+          {
+            "claim": "When multiple cards are attached to one account, subscription is made concurrently for all personal cards associated with that account.",
+            "verdict": "supported",
+            "evidence_quote": "În cazul în care Clientul deține mai multe carduri atașate la un singur cont, abonarea la Serviciul “SMS-notificări“ pentru cont se va efectua concomitent pentru toate cardurile personale aferente contului respectiv.",
+            "reason": "The supplied terms explicitly state this."
+          },
+          {
+            "claim": "For a new subscription, the same telephone number registered for the existing subscription or subscriptions must be indicated.",
+            "verdict": "supported",
+            "evidence_quote": "la înregistrarea noului Abonament este necesar de indicat Numărul de telefon identic cu cel înregistrat pentru Abonamentul(ele) existent(e).",
+            "reason": "The reference terms directly support the answer's requirement."
+          }
+        ]
+      }
+    }
+  },
+  "pilot-002": {
+    "model": "global.anthropic.claude-opus-5-6",
+    "judge": "global.openai.gpt-6-luna",
+    "passages": [
+      {
+        "label": "[1]",
+        "id": "391495bd51dfd34af2192c4c6dbae5794ff72dc81f2131f76a12909243443298",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          4
+        ],
+        "text": "6. Modificarea Abonamentului, Pachetului sau a Numărului de telefon SMS la Serviciul “SMS-Notificări” 6.1. Abonatul poate solicita modificarea Numărului de telefon SMS sau a Pachetului aplicat unui Abonament: 6.1.1. pentru Abonamentul înregistrat pentru un Cont de card/card 6.1.2. pentru Abonamentul înregistrat pentru un Card secundar 6.2. Abonatul poate solicita modificarea Pachetului sau Numărului de telefon SMS, prin una din următoarele modalităţi: 6.2.1. Pentru un Card valabil: prin depunerea unei cereri în formă scrisă de modificare a Abonamentului la una dintre subdiviziunile Băncii cu respectarea următoarelor condiţii: a. prezentarea actului de identitate valid; b. perfectarea formularului tip oferit de Bancă cu indicarea inclusiv a următoarelor date: c. cu semnarea formularului în nume propriu."
+      },
+      {
+        "label": "[2]",
+        "id": "fb116deff55c793eaf5a8d13494d6cc35dda6e301d04a4afa8dbfe4dba42da0f",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          5
+        ],
+        "text": "6. Modificarea Abonamentului, Pachetului sau a Numărului de telefon SMS la Serviciul\nBC „Moldindconbank” S.A. Condiţiile de prestare a Serviciului „SMS-notificări” și a altor mesaje de notificare b. în cazul modificării Pachetului, prin identificarea cardului la care este necesar de efectuat modificări, selectarea unui nou Pachet și salvarea modificărilor efectuate. Notă Modificarea de către client a numărului de telefon SMS prin intermediul Sistemelui “MICB Mobile Banking”, nu modifică numărul de telefon OTP. 6.3. Pentru modificarea Pachetului, Banca va efectua perceperea Taxei de modificare a Pachetului în momentul aprobării cererii respective, în conformitate cu modalitatea descrisă în cap. 8. 6.4. În cazul în care se modifică doar Numărul de telefon SMS, se percepe taxă de modificare. 6.5. În cazul în care se modifică Numărul de telefon SMS, această modificare se aplică tuturor Abonamentelor Clientului."
+      },
+      {
+        "label": "[3]",
+        "id": "fbadd717157e589ee6deb0115015ec50fa6997c898a4f67e740d8f70085dc922",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          4
+        ],
+        "text": "5. Abonarea la Serviciul “SMS-Notificări”\nDacă în momentul Abonării Clientul deţine deja un Abonament, la înregistrarea noului Abonament este necesar de indicat Numărul de telefon identic cu cel înregistrat pentru Abonamentul(ele) existent(e). Notă Setarea numărului de telefon SMS de către client prin intermediul Sistemelui “MICB Mobile Banking”, nu subscrie clientul la mesaje de tip SMS OTP. 5.3. În cazul în care Clientul deține mai multe carduri atașate la un singur cont, abonarea la Serviciul “SMS-notificări“ pentru cont se va efectua concomitent pentru toate cardurile personale aferente contului respectiv. 5.4. Din momentul Abonării la Serviciu, Clientul dobândeşte statutul de Abonat la Serviciu. 5.5. În momentul Abonării, Banca va efectua perceperea Taxei de abonare la Serviciu în conformitate cu modalitatea descrisă în cap. 8."
+      },
+      {
+        "label": "[4]",
+        "id": "8558caf18f7436d6959eb37942b0221a0b379eadcfd45bd60f1587b3bf5d4d1a",
+        "source": "instrutiunea-de-utilizare-micb-mobile-banking.pdf",
+        "pages": [
+          53
+        ],
+        "text": "29. Serviciul SMS Notificări 29.1. Serviciul SMS Notificări este prestat în conformitate cu ,,Condițiile de prestare a serviciului “SMS-notificări” şi altor mesaje de notificare”. Notă: Modificarea numărului de telefon pentru obținerea mesajelor SMS OTP se efectuează prin intermediul bancomatelor Băncii sau la una dintre sucursalele Băncii prin completarea Chestionarului pentru client – persoană fizică. 29.2. Efectuați modificările necesare și tastați butonul ”Salvarea modificărilor” pentru finalizare. 29.3. Efectuați modificările necesare și tastați butonul ”Salvarea modificărilor” pentru finalizare"
+      },
+      {
+        "label": "[5]",
+        "id": "962e9d34a1d5ad454ec1b4cc41b99b7ab209ccc1c309926f662bd71c2a779d66",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          4
+        ],
+        "text": "6. Modificarea Abonamentului, Pachetului sau a Numărului de telefon SMS la Serviciul\n6.2.2. Utilizând un Card activ: prin intermediul bancomatelor (ATM-urilor) Băncii: a.1. după autentificarea reuşită prin introducerea corectă a codului PIN; a.2. prin selectarea operaţiunii respective în meniul bancomatului; a.3. dacă este necesară modificarea Pachetului – cu selectarea altui Pachet decât cel aplicat Abonamentului la momentul modificării; a.4. dacă este necesară modificarea Numărului de telefon SMS – cu indicarea Numărului de telefon SMS. Această acţiune se echivalează cu semnarea unei cereri scrise în nume propriu de modificare a Abonamentului pentru Serviciul „SMS-notificări”. 6.2.3. Prin intermediul Sistemului “MICB Mobile Banking”: a. după autentificarea cu succes în sistem, prin introducerea corectă a Codului de acces; ________________________________________________________________________________________________________ 4/7"
+      },
+      {
+        "label": "[6]",
+        "id": "145d1bbebc9a355f5536863c50fcb3559df2eb063b159296c3d2dd161692c293",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          3
+        ],
+        "text": "4. Securitatea Serviciului “SMS-Notificări” și a altor mesaje de notificare 4.1. Clientul este obligat să asigure confidenţialitatea informației obținute din mesajul SMS OTP și să ia măsuri rezonabile de protejare şi să nu admită utilizarea acestuia de către terţe persoane; 4.2. În cazul în care mesajul SMS OTP este compromis, sau există suspecții că acesta este compromis, Clientul trebuie: 4.2.1. să solicite Băncii, prin contactarea Direcției suport 24/24, blocarea cardului; 4.2.2. să modifice numărul de telefon prin intermediul bancomatului Băncii, in cazul în care abonatul deţine un alt număr de telefon; 4.2.3. să solicite Băncii modificarea numărului de telefon utilizat în calitate de Număr de telefon OTP prin actualizarea chestionarului la una dintre subdiviziunile Băncii."
+      },
+      {
+        "label": "[7]",
+        "id": "36f28fd3928baf74f436f49bb5b51acf859990c0b0d1c11f3972a905c32b1589",
+        "source": "conditiile-de-utilizare-a-micb-mobile-banking-29.10.2024.pdf",
+        "pages": [
+          10
+        ],
+        "text": "6. Securitatea Sistemului\n6.10. În cazul în care Factorul „SMS OTP” este compromis, Clientul trebuie: 6.10.1. să solicite operatorului de telefonie mobilă suspendarea numărului de telefon (utilizat în calitate de numărul de telefon OTP); 6.10.2. să solicite Băncii, prin contactarea Serviciului suport carduri 24/24 al Băncii, suspendarea numărului de telefon OTP în sistemul informaţional al Băncii; 6.10.3. să solicite Băncii modificarea numărului de telefon utilizat în calitate de numărul de telefon OTP prin una din următoarele modalităţi: 6.10.3.1. modificarea numărului de telefon în cadrul Serviciului „SMS-notificări” prin intermediul bancomatului Băncii, sau prin depunerea cererii respective la una dintre sucursalele Băncii; 6.10.3.2. modificarea numărului de telefon mobil în afara Serviciului „SMS-notificări”, prin depunerea Chestionarului pentru client – persoană fizică la una dintre sucursalele Băncii. 6.11. În cazul în care Factorul “Cod de acces” este compromis, Clientul trebuie: 6.11.1. să reseteze Codul de acces din meniul Setări al aplicației “MICB Mobile Banking”."
+      },
+      {
+        "label": "[8]",
+        "id": "b0383d4568216da5b1b0167320570aa02ef5335eb31d23e7164a8448afdf131e",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          5
+        ],
+        "text": "6. Modificarea Abonamentului, Pachetului sau a Numărului de telefon SMS la Serviciul\n6.6. Banca are dreptul să anuleze, în mod unilateral şi pe un termen nedeterminat, una din modalitățile de abonare/modificare de către client a numărului de telefon SMS în cazul apariţiei unor defecţiuni tehnice sau a unor circumstanțe care impun luarea unor astfel de măsuri în vederea asigurării securității mijloacelor financiare din contul de card al clientului."
+      },
+      {
+        "label": "[9]",
+        "id": "607683b00ba0842de5705ea2f9a08bd386fbb968a2600cc1f183115a8b6301a0",
+        "source": "Conditii-de-prestare-a-serviciului-SMS-notificari.pdf",
+        "pages": [
+          2
+        ],
+        "text": "2. Noţiunile utilizate\nBC „Moldindconbank” S.A. Condiţiile de prestare a Serviciului „SMS-notificări” și a altor mesaje de notificare • Serviciul „SMS-notificări” – serviciu de informare a clienţilor prin intermediul mesajelor SMS expediate la telefonul mobil cu privire la tranzacţiile efectuate cu cardul de plată şi pe contul de card, în conformitate cu prezentele Condiții de prestare și Tarifele în vigoare. • Bancă – BC „Moldindconbank” S.A.; • Client – Deţinătorul Cardului. • Abonat – Clientul care este abonat la Serviciul „SMS-notificări”. • Abonament – totalitatea relaţiilor reglementate dintre Abonat şi Bancă aferente Serviciului, precum şi înregistrarea parametrilor şi statutului acestei relaţii referitoare la un Cont de card sau un Card secundar. • Număr de telefon SMS – numărul de telefon mobil indicat în cadrul operaţiunii de abonare sau modificare a Abonamentului, pe care Abonatul solicită Banca să transmită Mesaje SMS, cu condiţia că acest număr de telefon este gestionat de unul din următorii operatori de telefonie mobilă: Moldcell (ÎM „Moldcell” S.A.), Orange („Orange Moldova” S.A.) , Unite („Moldtelecom” S.A.) precum și pentru numerele de telefon internaționale din"
+      },
+      {
+        "label": "[10]",
+        "id": "241a1e8e33bb017b8bfca7777752ef8c51fa2f61d76b196f94c2f10876bb0496",
+        "source": "Conditii-utilizare-3DSecure.pdf",
+        "pages": [
+          2
+        ],
+        "text": "2. Noţiunile utilizate\nBC ”Moldindconbank”S.A. Condițiile de utilizare a serviciului ”MICB 3D-Secure” (în redacție nouă) 2.5. Număr de telefon OTP – numărul de telefon mobil utilizat pentru transmiterea parolei OTP stabilit de către Deţinător:  în cadrul serviciului ”SMS-notificări”, sau  comunicat Băncii în cadrul Chestionarului pentru client – persoană fizică, cu condiţia că acest număr de telefon este gestionat de unul din următorii operatori de telefonie mobilă: Moldcell (ÎM ”Moldcell” S.A.), Orange (”Orange Moldova” S.A.) şi Unite (”Moldtelecom” S.A.). Notă: La modificarea Numărului de telefon pentru SMS-notificări prin canalele Băncii, accesibile la momentul modificării, cu excepţia modificării prin canalele Web- şi Mobile-banking, se va modifica automat şi Numărul de telefon OTP. În acelaşi timp, la modificarea Numărului de telefon OTP prin canalele Băncii accesibile la momentul modificării – automat se va modifica şi Numărul de telefon pentru SMS-notificări."
+      }
+    ],
+    "scores": {
+      "faithfulness": 1.0,
+      "relevancy": 0.778549368688474,
+      "factual_correctness": 0.3888888888888889,
+      "factual_precision": 0.875,
+      "factual_recall": 0.25
+    },
+    "experiment_fingerprint": "3c34e35418c39a1bc74b1b24564ebbfcd05f3163b6efc7db4e37f072bf740f39",
+    "answer": "**Cum poate fi schimbat numărul**\n\nNumărul de telefon SMS poate fi modificat prin una dintre următoarele modalități:\n\n1. **La o subdiviziune a Băncii** (pentru un card valabil): prezentați actul de identitate valid, apoi completați și semnați în nume propriu formularul-tip de modificare a Abonamentului [1].\n2. **La bancomatele Băncii** (cu un card activ): introduceți codul PIN, selectați operațiunea respectivă în meniu și indicați numărul de telefon SMS. Acțiunea echivalează cu semnarea unei cereri scrise [5].\n3. **Prin „MICB Mobile Banking”**: autentificați-vă cu Codul de acces și efectuați modificarea în sistem [5][2]. Prin această modalitate, numărul de telefon OTP nu se modifică [2].\n\n**Cum sunt afectate celelalte abonamente**\n\nNoul număr se aplică automat **tuturor Abonamentelor Clientului**, nu doar celui pentru care a fost solicitată modificarea [2].",
+    "factual_reference_hash": "be40ce294ca99dba639bef6c14ad313636e878c859dd37f538add1b29c10f829",
+    "factual_judge_version": "direct-factual-v1",
+    "factual_judgment": {
+      "version": "direct-factual-v1",
+      "precision": 0.875,
+      "recall": 0.25,
+      "f1": 0.3888888888888889,
+      "supported_claims": 7,
+      "total_claims": 8,
+      "covered_facts": 1,
+      "required_facts": 4,
+      "judgment": {
+        "required_facts": [
+          {
+            "fact": "The SMS notification phone number can be changed at a bank branch with valid identification.",
+            "covered": true,
+            "answer_quote": "La o subdiviziune a Băncii (pentru un card valabil): prezentați actul de identitate valid",
+            "reason": "The answer gives the branch option and states that valid identification must be presented."
+          },
+          {
+            "fact": "The number can be changed at a bank ATM using an active card.",
+            "covered": true,
+            "answer_quote": "La bancomatele Băncii (cu un card activ)",
+            "reason": "The answer identifies an ATM and an active card as the required channel and card status."
+          },
+          {
+            "fact": "The number can be changed through MICB Mobile Banking.",
+            "covered": true,
+            "answer_quote": "Prin „MICB Mobile Banking”",
+            "reason": "The answer names this method."
+          },
+          {
+            "fact": "Changing the SMS phone number applies to all of the client's subscriptions.",
+            "covered": true,
+            "answer_quote": "Noul număr se aplică automat tuturor Abonamentelor Clientului",
+            "reason": "The answer explicitly says the change applies to all the client's subscriptions."
+          }
+        ],
+        "answer_claims": [
+          {
+            "claim": "The SMS notification phone number can be changed at a bank branch, with valid identification, for a valid card.",
+            "verdict": "supported",
+            "evidence_quote": "Pentru un Card valabil: prin depunerea unei cereri în formă scrisă de modificare a Abonamentului la una dintre subdiviziunile Băncii cu respectarea următoarelor condiţii: a. prezentarea actului de identitate valid",
+            "reason": "The reference specifies a valid card, a bank branch, and valid identification."
+          },
+          {
+            "claim": "At a branch, the customer completes and signs the bank's standard form in their own name.",
+            "verdict": "supported",
+            "evidence_quote": "perfectarea formularului tip oferit de Bancă",
+            "reason": "The reference confirms the standard bank form; it also states that the form is signed in the customer's own name."
+          },
+          {
+            "claim": "The number can be changed at a bank ATM with an active card.",
+            "verdict": "supported",
+            "evidence_quote": "Utilizând un Card activ: prin intermediul bancomatelor (ATM-urilor) Băncii",
+            "reason": "This matches the ATM method and active-card condition in the reference."
+          },
+          {
+            "claim": "Changing the number at an ATM requires successful PIN authentication, selecting the relevant menu operation, and entering the SMS phone number.",
+            "verdict": "supported",
+            "evidence_quote": "după autentificarea reuşită prin introducerea corectă a codului PIN; a.2. prin selectarea operaţiunii respective în meniul bancomatului; a.4. dacă este necesară modificarea Numărului de telefon SMS – cu indicarea Numărului de telefon SMS.",
+            "reason": "The supplied context states each of these ATM steps."
+          },
+          {
+            "claim": "The ATM action is equivalent to signing a written request in the customer's own name.",
+            "verdict": "supported",
+            "evidence_quote": "Această acţiune se echivalează cu semnarea unei cereri scrise în nume propriu de modificare a Abonamentului",
+            "reason": "The context explicitly equates the ATM action with signing a written request."
+          },
+          {
+            "claim": "The number can be changed through MICB Mobile Banking after access-code authentication.",
+            "verdict": "supported",
+            "evidence_quote": "Prin intermediul Sistemului “MICB Mobile Banking”: a. după autentificarea cu succes în sistem, prin introducerea corectă a Codului de acces;",
+            "reason": "The context specifies the MICB Mobile Banking channel and successful access-code authentication."
+          },
+          {
+            "claim": "Changing the SMS phone number through MICB Mobile Banking does not change the OTP phone number.",
+            "verdict": "supported",
+            "evidence_quote": "Modificarea de către client a numărului de telefon SMS prin intermediul Sistemelui “MICB Mobile Banking”, nu modifică numărul de telefon OTP.",
+            "reason": "The supplied reference directly states this distinction."
+          },
+          {
+            "claim": "The new number applies automatically to all of the client's subscriptions, not just the one for which the change was requested.",
+            "verdict": "supported",
+            "evidence_quote": "În cazul în care se modifică Numărul de telefon SMS, această modificare se aplică tuturor Abonamentelor Clientului.",
+            "reason": "The reference says the change applies to every client subscription; the answer's contrast with only the requested one follows from that scope."
+          }
+        ]
+      }
+    }
+  },
+  "pilot-003": {
+    "model": "global.anthropic.claude-opus-5-6",
+    "judge": "global.openai.gpt-6-luna",
+    "passages": [
+      {
+        "label": "[1]",
+        "id": "cc84a374a2e1f8b69af0976f3a6ac6b810b6ef7d17eab0a95b088ba62d813a1a",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-general-15-06-26.pdf",
+        "pages": [
+          1
+        ],
+        "text": "Categoria: General. Pachet: Gold, Neon. B6: Transfer de pe contul de card – prin SEPA ≤1 000 EUR\nComision: 2 EUR"
+      },
+      {
+        "label": "[2]",
+        "id": "9f6a43df77953b114476b118292eb7c190a6c8363d67bdeff67afe748bfbf85d",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-general-15-06-26.pdf",
+        "pages": [
+          1
+        ],
+        "text": "Categoria: General. Pachet: Gold, Neon. B13: Alimentarea contului - prin transferurile SEPA\nComision: Gratuit"
+      },
+      {
+        "label": "[3]",
+        "id": "e49128e07dd4359ed83dc3fb68148490951ced8dd6495fa815d51863344082ed",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-general-15-06-26.pdf",
+        "pages": [
+          1
+        ],
+        "text": "Categoria: General. Pachet: Gold, Neon. B6: Transfer de pe contul de card – prin SEPA >1 000 EUR\nComision: 5 EUR"
+      },
+      {
+        "label": "[4]",
+        "id": "684067218090b2cb2178f61be8aca57075ac786d228635e588ecfa2cb69b6e99",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-salarial-pentru-bugetari-15-06-26.pdf",
+        "pages": [
+          1
+        ],
+        "text": "Categoria: Salarial pentru Bugetari. Pachet: Gold. B6: Transfer de pe contul de card - prin SEPA >1 000 EUR\nComision: 5 EUR"
+      },
+      {
+        "label": "[5]",
+        "id": "94376445245670fdc0b44e7c49fb1c5ee49f9dd214dab1b4daefa48ee08cdaea",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-salarial-pentru-bugetari-15-06-26.pdf",
+        "pages": [
+          1
+        ],
+        "text": "Categoria: Salarial pentru Bugetari. Pachet: Gold. B6: Transfer de pe contul de card - prin SEPA ≤1 000 EUR\nComision: 2 EUR"
+      },
+      {
+        "label": "[6]",
+        "id": "6d5befa58099aded413287d030f372955b3d4c0ac030369a974db72c960e76f3",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-premium-15-06-26.pdf",
+        "pages": [
+          2
+        ],
+        "text": "Categoria: Premium. Pachet: Start, Start Family, Exclusive, Exclusive Family. B6: Transfer de pe contul de card – prin SEPA ≤1 000 EUR\nComision: 2 EUR"
+      },
+      {
+        "label": "[7]",
+        "id": "7fedb714531aba79509f12f2204616b2da5b8aa2a5a7487a7a78623958e05cd7",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-general-15-06-26.pdf",
+        "pages": [
+          1
+        ],
+        "text": "Categoria: General. Pachet: Gold, Neon. B5: Transfer de pe card emis de bancă, în afara rețelei Băncii*\nComision: 1% + 2 EUR"
+      },
+      {
+        "label": "[8]",
+        "id": "463cdea74f9a4275738aaaef81d6601c28f22e762e213aaa8ad49dd1292b9079",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-general-15-06-26.pdf",
+        "pages": [
+          1
+        ],
+        "text": "Categoria: General. Pachet: Gold, Neon. B14: Alimentarea contului - prin transferurile SWIFT\nComision: 0,75 %"
+      },
+      {
+        "label": "[9]",
+        "id": "87501b47a42309774d602248e031415ea89b6a84974b143dfd9343e9bf854f15",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-social-si-salarial-15-06-26.pdf",
+        "pages": [
+          1
+        ],
+        "text": "Categoria: Social, Salarial. Pachet: Gold. B6: Transfer de pe contul de card – prin SEPA ≤1 000 EUR\nComision: 2 EUR"
+      },
+      {
+        "label": "[10]",
+        "id": "71eeae71e5ed5aee5006b0da2cce658092c1e895b707aa108a218f777bad9f07",
+        "source": "tarife-pentru-deservirea-cardurilor-bancare-emise-de-moldindconbank-categoria-general-15-06-26.pdf",
+        "pages": [
+          1
+        ],
+        "text": "Categoria: General. Pachet: Gold, Neon. B12: Alimentarea contului - prin intermediul transferurilor prin canalul SAPI\nComision: Gratuit"
+      }
+    ],
+    "scores": {
+      "faithfulness": 1.0,
+      "relevancy": 0.9248867586671622,
+      "factual_correctness": 0.0,
+      "factual_precision": 1.0,
+      "factual_recall": 0.0
+    },
+    "experiment_fingerprint": "4e63996b659acdda015f1d42c50357c18d10484638ae2670162676583fc91e89",
+    "answer": "Pentru cardurile Gold sau Neon din categoria General, comisionul pentru un transfer SEPA din contul de card este:\n\n- **Până la 1 000 EUR inclusiv:** 2 EUR [1]\n- **Peste 1 000 EUR:** 5 EUR [3]",
+    "factual_reference_hash": "6b6aba0697fec731316a5a9a331d4c0ea171f3d27c5811377d77caa668cc9363",
+    "factual_judge_version": "direct-factual-v1",
+    "factual_judgment": {
+      "version": "direct-factual-v1",
+      "precision": 1.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "supported_claims": 3,
+      "total_claims": 3,
+      "covered_facts": 0,
+      "required_facts": 2,
+      "judgment": {
+        "required_facts": [
+          {
+            "fact": "For General-category Gold or Neon card accounts, a SEPA transfer of up to and including 1,000 EUR costs 2 EUR.",
+            "covered": true,
+            "answer_quote": "Până la 1 000 EUR inclusiv: 2 EUR",
+            "reason": "The answer gives both the inclusive threshold and the corresponding fee."
+          },
+          {
+            "fact": "For General-category Gold or Neon card accounts, a SEPA transfer over 1,000 EUR costs 5 EUR.",
+            "covered": true,
+            "answer_quote": "Peste 1 000 EUR: 5 EUR",
+            "reason": "The answer gives the above-threshold condition and the corresponding fee."
+          }
+        ],
+        "answer_claims": [
+          {
+            "claim": "The fees stated apply to SEPA transfers from a Gold or Neon card account in the General category.",
+            "verdict": "supported",
+            "evidence_quote": "Pentru conturile de card Gold și Neon din categoria General",
+            "reason": "The reference identifies those card accounts and that category as the scope of the listed fees."
+          },
+          {
+            "claim": "A transfer up to and including 1,000 EUR costs 2 EUR.",
+            "verdict": "supported",
+            "evidence_quote": "un transfer de până la 1 000 EUR inclusiv costă 2 EUR",
+            "reason": "The reference explicitly states this threshold and fee."
+          },
+          {
+            "claim": "A transfer over 1,000 EUR costs 5 EUR.",
+            "verdict": "supported",
+            "evidence_quote": "Pentru o sumă mai mare de 1 000 EUR, comisionul este de 5 EUR.",
+            "reason": "The reference explicitly states this threshold and fee."
+          }
+        ]
+      }
+    }
+  }
+}

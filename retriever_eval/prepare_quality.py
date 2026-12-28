@@ -47,7 +47,8 @@ def collect():
     reranker = LocalReranker(db)
     client = QdrantClient(url="http://127.0.0.1:6333", timeout=15)
     store = QdrantVectorStore(client, COLLECTION)
-    version = (os.getenv("OPENAI_CHAT_MODEL") or "gpt-4.1-mini") + ":" + sha256(LEMMA_PROMPT.encode()).hexdigest()
+    from .bedrock_expansion import expansion_version
+    version = expansion_version(LEMMA_PROMPT)
     from vector_store.stanza_romanian import stanza_cache_version
     config = dict(collection=COLLECTION, model=COHERE_MODEL, dimensions=1536, strategy="paragraph",
                   method="hybrid_stanza_llm", rrf_k=1, depth=20, bge=VERSION, expansion=version,

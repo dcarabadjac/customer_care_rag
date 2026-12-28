@@ -1,7 +1,6 @@
 """Embedding providers shared by indexing and retrieval."""
 
 from dataclasses import dataclass
-import json
 import os
 from urllib.parse import quote
 
@@ -36,43 +35,23 @@ MODELS = {
 }
 
 
+@dataclass(frozen=True)
+class BedrockRuntime:
+    region_name: str
+    read_timeout: int = 120
+
+
 def invoke_bedrock(client, model_id, payload):
-    from botocore.exceptions import ClientError, NoCredentialsError
+    import requests
 
-    try:
-        response = client.invoke_model(
-            modelId=model_id,
-            contentType="application/json",
-            accept="application/json",
-            body=json.dumps(payload),
-        )
-    except (ClientError, NoCredentialsError) as exc:
-        key = os.getenv("BEDROCK_KEY", "").strip()
-        primary = os.getenv("AWS_BEARER_TOKEN_BEDROCK", "").strip()
-        if isinstance(exc, ClientError):
-            error = exc.response.get("Error", {})
-            code = error.get("Code", "")
-            message = error.get("Message", "").lower()
-            invalid = code in ("ExpiredTokenException", "InvalidClientTokenId", "UnrecognizedClientException") or (
-                code in ("AccessDeniedException", "UnauthorizedException")
-                and "token" in message and any(word in message for word in ("expired", "invalid", "malformed")))
-        else:
-            invalid = not primary
-        if not invalid or not key or key == primary:
-            raise
-        import requests
-
-        region = client.meta.region_name
-        url = f"https://bedrock-runtime.{region}.amazonaws.com/model/{quote(model_id, safe='')}/invoke"
-        fallback = requests.post(url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
-                                 json=payload, timeout=(5, 30))
-        fallback.raise_for_status()
-        return fallback.json()
-    body = response["body"]
-    try:
-        return json.load(body)
-    finally:
-        body.close()
+    key = os.getenv("BEDROCK_KEY", "").strip()
+    if not key:
+        raise ValueError("Укажите BEDROCK_KEY для Amazon Bedrock.")
+    url = f"https://bedrock-runtime.{client.region_name}.amazonaws.com/model/{quote(model_id, safe='')}/invoke"
+    response = requests.post(url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
+                             json=payload, timeout=(5, client.read_timeout))
+    response.raise_for_status()
+    return response.json()
 
 
 class BedrockCohereEmbeddings:
@@ -158,14 +137,7 @@ def create_embeddings(model_id, *, dimensions=None, aws_region=None, openai_opti
 
         return OpenAIEmbeddings(model=model_id, **(openai_options or {}))
 
-    import boto3
-    from botocore.config import Config
-
-    client = boto3.Session().client(
-        "bedrock-runtime",
-        region_name=aws_region or DEFAULT_AWS_REGION,
-        config=Config(connect_timeout=5, read_timeout=30, retries={"mode": "standard", "total_max_attempts": 3}),
-    )
+    client = BedrockRuntime(aws_region or DEFAULT_AWS_REGION, read_timeout=30)
     if model_id == COHERE_MODEL:
         return BedrockCohereEmbeddings(client, model_id, dimensions)
     return BedrockEmbeddings(client, model_id)

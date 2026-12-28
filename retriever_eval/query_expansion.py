@@ -1,9 +1,8 @@
 """Expand a question into Romanian banking terminology for lexical search."""
 
 from functools import lru_cache
-from hashlib import sha256
-import os
 from threading import Lock
+from .bedrock_expansion import expand_text, expansion_model, expansion_version
 
 PROMPT = """Reformulate the question as a Romanian search query for banking
 policies and tariffs. Correct spelling and use formal banking terminology.
@@ -52,24 +51,21 @@ _locks = [Lock() for _ in range(64)]
 
 @lru_cache(maxsize=256)
 def _expand(question, model_name, lemma_mode=False):
-    from langchain_openai import ChatOpenAI
-
     try:
-        model = ChatOpenAI(model=model_name, temperature=0, timeout=30, max_retries=1)
-        result = model.invoke([('system', LEMMA_PROMPT if lemma_mode else PROMPT), ('human', question)]).content
+        result = expand_text(LEMMA_PROMPT if lemma_mode else PROMPT, question, model_name)
     except Exception as exc:
-        raise QueryExpansionError(f'Не удалось обработать вопрос через OpenAI ({type(exc).__name__}).') from exc
+        raise QueryExpansionError(f'Не удалось обработать вопрос через Bedrock ({type(exc).__name__}).') from exc
     if not isinstance(result, str) or not result.strip() or len(result) > 2000:
-        raise QueryExpansionError('OpenAI вернул пустой или слишком длинный поисковый запрос.')
+        raise QueryExpansionError('Bedrock вернул пустой или слишком длинный поисковый запрос.')
     return ' '.join(result.split())
 
 
 def expand_question(question, *, lemma_mode=False, database=None, question_id=None):
-    model_name = os.getenv('OPENAI_CHAT_MODEL') or 'gpt-4.1-mini'
+    model_name = expansion_model()
     with _locks[hash((question, model_name, lemma_mode)) % len(_locks)]:
         if database is None:
             return _expand(question, model_name, lemma_mode)
         prompt = LEMMA_PROMPT if lemma_mode else PROMPT
-        version = model_name + ":" + sha256(prompt.encode()).hexdigest()
+        version = expansion_version(prompt, model_name)
         return database.process(question_id, "llm", question, version,
                                 lambda text: _expand(text, model_name, lemma_mode))

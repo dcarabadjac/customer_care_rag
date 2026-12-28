@@ -24,9 +24,9 @@ class BuiltContext:
     sources: tuple[ContextSource, ...]
 
 
-def build_context(hits: Sequence[SearchHit], *, max_chars: int) -> BuiltContext:
+def build_context(hits: Sequence[SearchHit], *, max_chars: int | None = None) -> BuiltContext:
     """Build labeled context from whole chunks in retrieval order."""
-    if max_chars < 0:
+    if max_chars is not None and max_chars < 0:
         raise ValueError(f"max_chars must be non-negative, got {max_chars}")
     all_text = []
     context_source_list = []
@@ -35,9 +35,10 @@ def build_context(hits: Sequence[SearchHit], *, max_chars: int) -> BuiltContext:
         label = f'[{len(all_text)+1}]'
         context_text = f'{label} {hit.chunk.embedding_text}'
         needed_chars = len(context_text) + (2 if all_text else 0)
-        if available_chars >= needed_chars:
+        if available_chars is None or available_chars >= needed_chars:
             all_text.append(context_text)
-            available_chars -= needed_chars
+            if available_chars is not None:
+                available_chars -= needed_chars
             context_source_list.append(ContextSource(label=label, chunk_id=hit.chunk.id,
                                         source=hit.chunk.metadata['source'], pages=tuple(hit.chunk.metadata['pages'])))
 

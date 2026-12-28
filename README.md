@@ -125,17 +125,13 @@ RRF и, для общего маршрута, реранжирование. В �
 
 ## Эмбеддинги Amazon Bedrock
 
-Для Amazon Titan Text Embeddings V2 настройте авторизацию AWS с разрешением
-`bedrock:InvokeModel`. Можно использовать `AWS_PROFILE` или стандартные
-переменные AWS. Для эмбеддингов по умолчанию используется регион Стокгольм
+Для Amazon Titan Text Embeddings V2 задайте `BEDROCK_KEY` с разрешением
+`bedrock:InvokeModel`. Для эмбеддингов по умолчанию используется регион Стокгольм
 (`eu-north-1`); его можно изменить аргументом `--aws-region`. Экспериментальный
 Cohere reranker использует Франкфурт (`eu-central-1`) по умолчанию. Локальному
 BGE reranker регион AWS не нужен.
 
-Если основной `AWS_BEARER_TOKEN_BEDROCK` отсутствует или Bedrock сообщает,
-что токен недействителен либо истёк, вызов эмбеддингов повторяется с ключом
-`BEDROCK_KEY`, если он задан. Ошибки прав доступа к модели сами по себе не
-вызывают переключение ключа.
+Вызовы InvokeModel отправляются через requests с ключом `BEDROCK_KEY`.
 
 Для онлайн-сравнения Cohere reranker в `scripts/compare_bedrock_rerank.py`
 укажите Bedrock API key в переменной `BEDROCK_KEY` файла `.env` или окружения.

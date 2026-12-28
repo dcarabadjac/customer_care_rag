@@ -41,7 +41,6 @@ DEFAULT_RRF_K = 1
 DEFAULT_RRF_VALUES = (0, 1, 5, 10, 20, 40, 60, 100, 200)
 COLLECTION_STEMS = {
     "paragraph": "chunks",
-    "section": "chunks_section_cross_page",
     "section_with_parent": "chunks_section_with_parent",
     "sliding_window": "chunks_sliding_window",
     "semantic": "chunks_semantic",
@@ -124,11 +123,11 @@ def reload_aws(searches):
     from dotenv import dotenv_values
 
     values = dotenv_values(Path.cwd() / ".env", interpolate=False)
-    token = values.get("AWS_BEARER_TOKEN_BEDROCK")
+    token = values.get("BEDROCK_KEY")
     if not token or not token.strip():
         raise ValueError("Missing Bedrock token")
     with _client_lock:
-        os.environ["AWS_BEARER_TOKEN_BEDROCK"] = token.strip()
+        os.environ["BEDROCK_KEY"] = token.strip()
         for model in (COHERE_MODEL, TITAN_MODEL):
             for search in searches.get(model, {}).values():
                 search._client = None
@@ -341,6 +340,43 @@ def create_handler(cases, collections, searches, default_model, database=None, *
         for case in cases.values()
     ]
 
+    def shared_resources(dataset, raw):
+        from .retriever_config import RetrieverConfig
+        if not isinstance(raw, dict):
+            raise ValueError("Некорректная конфигурация Retriever.")
+        try:
+            config = RetrieverConfig(**raw)
+            template = searches[config.embedding_model][config.dimensions]
+        except (TypeError, KeyError) as exc:
+            raise ValueError("Модель или размерность недоступна.") from exc
+        if dataset == "base":
+            selected_cases, selected_db = cases, database
+        else:
+            selected_cases, original, _ = ragas_sets.get(dataset, (None, None, None))
+            selected_db = original.database if original else None
+        if not selected_cases or not selected_db or config.strategy not in template.collections:
+            raise ValueError("Конфигурация недоступна для выбранного набора.")
+        search = Search(template.qdrant_url, template.collections, config.embedding_model,
+                        template.aws_region, dimensions=config.dimensions, database=selected_db)
+        ranker = {"bge": LocalReranker(selected_db), "cohere": cohere_reranker,
+                  "amazon": amazon_reranker, "qwen": qwen_reranker, "llm": llm_reranker}[config.reranker]
+        return config, selected_cases, search, ranker
+
+    def shared_case(selected_cases, key, dataset):
+        if key not in selected_cases:
+            raise ValueError("Вопрос отсутствует.")
+        case = selected_cases[key]
+        if dataset == "base":
+            from .ragas_quality import DB
+            if not DB.is_file():
+                raise ValueError("Эталон отсутствует.")
+            with sqlite3.connect(f"file:{DB}?mode=ro", uri=True) as db:
+                row = db.execute("SELECT reference,status FROM quality_labels WHERE id=?", (key,)).fetchone()
+            if not row:
+                raise ValueError("Эталон отсутствует.")
+            case = dict(case, reference=row[0], reference_status=row[1])
+        return case
+
     class Handler(BaseHTTPRequestHandler):
         def respond(self, payload, status=200, content_type="application/json"):
             raw = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode()
@@ -359,6 +395,17 @@ def create_handler(cases, collections, searches, default_model, database=None, *
             if asset:
                 filename, content_type = asset
                 self.respond((STATIC / filename).read_bytes(), content_type=content_type)
+            elif url.path == "/api/generation/model-comparison":
+                from .model_comparison import compare_models
+                dataset = parse_qs(url.query).get("dataset", ["multi_ro"])[0]
+                selected = ragas_sets.get(dataset, (None, None, None))[1]
+                if selected is None:
+                    self.respond({"error": "Набор не найден."}, 400)
+                    return
+                try:
+                    self.respond(compare_models(selected.database.path))
+                except (sqlite3.Error, OSError, ValueError):
+                    self.respond({"error": "Не удалось прочитать сохранённые оценки."}, 503)
             elif url.path == "/api/statistics-traces":
                 params = parse_qs(url.query)
                 qid = params.get("id", [""])[0]
@@ -384,6 +431,19 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                     self.respond({"error": "Неизвестный набор"}, 400)
                     return
                 self.respond(list(noise_rows[variant].values()))
+            elif url.path == "/api/shared-context":
+                from .retriever_config import snapshot
+                params = parse_qs(url.query)
+                try:
+                    dataset = params.get("dataset", ["base"])[0]
+                    config, selected, search, ranker = shared_resources(dataset, json.loads(params["config"][0]))
+                    case = shared_case(selected, params["id"][0], dataset)
+                    _, hits = snapshot(case, search, ranker, config, online=False)
+                    self.respond(dict(question=case["question"], reference=case.get("reference"),
+                                      status=case.get("reference_status"),
+                                      contexts=[h["chunk"]["embedding_text"] for h in hits or []]))
+                except (ValueError, TypeError, KeyError, sqlite3.Error, OSError):
+                    self.respond({"error": "Не удалось прочитать снимок Retriever."}, 400)
             elif url.path == "/api/ragas-context":
                 from .ragas_quality import saved_contexts
                 params = parse_qs(url.query)
@@ -470,6 +530,14 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                 request = json.loads(self.rfile.read(length))
                 if self.path == "/api/ragas-retriever":
                     from .ragas_quality import evaluate
+                    if "retriever_config" in request:
+                        from .retriever_config import evaluate_shared
+                        dataset = request.get("dataset", "base")
+                        config, selected, search, ranker = shared_resources(dataset, request["retriever_config"])
+                        case = shared_case(selected, request["id"], dataset)
+                        self.respond(evaluate_shared(case, search, ranker, config, request["metrics"],
+                                                     online=request.get("online") is True))
+                        return
                     reranker_name = request.get("reranker", "bge")
                     requested_dataset = request.get("dataset", "base")
                     selected_cases, selected_search, selected_ranker = ragas_sets.get(requested_dataset, (None, None, None))
@@ -485,12 +553,20 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                                           pipeline=request.get("pipeline", "standard"),
                                           strategy=request.get("strategy", "paragraph")))
                     return
-                if self.path == "/api/generation":
+                if self.path in ("/api/generation", "/api/generation/factual-trace"):
                     from .generation_eval import evaluate_generation
                     key = request["id"]
                     source = request["source"]
                     requested_dataset = request.get("dataset", "multi_ro")
-                    if source == "v2" and requested_dataset != "base":
+                    shared = request.get("retriever_config") if source == "v2" else None
+                    if shared is not None:
+                        config, selected_cases, selected_search, selected_ranker = shared_resources(requested_dataset, shared)
+                        case = shared_case(selected_cases, key, requested_dataset)
+                    else:
+                        config = None
+                    if shared is not None:
+                        pass
+                    elif source == "v2" and requested_dataset != "base":
                         selected_cases, selected_search, selected_ranker = ragas_sets.get(requested_dataset, (None, None, None))
                     elif source != "v2" or requested_dataset == "base":
                         selected_cases, selected_search, selected_ranker = cases, searches[COHERE_MODEL][1536], reranker
@@ -498,11 +574,22 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                         raise ValueError
                     if not database or not selected_cases or key not in selected_cases or source not in ("gold", "retrieved", "v2"):
                         raise ValueError
-                    result = evaluate_generation(selected_cases[key], source, selected_search,
+                    options = dict(strategy=config.strategy if config else request.get("strategy", "paragraph"),
+                                   reranker_name=config.reranker if config else request.get("reranker", "bge"),
+                                   k=config.top_k if config else request.get("k", 10), retriever_config=config,
+                                   generator_model=request.get("generator_model"), judge_model=request.get("judge_model"),
+                                   prompt_variant=request.get("prompt_variant", "standard"),
+                                   base_reference=source != "v2" or requested_dataset == "base")
+                    if self.path == "/api/generation/factual-trace":
+                        from .factual_trace import factual_trace
+                        self.respond(factual_trace(case if shared is not None else selected_cases[key], source, selected_search, selected_ranker,
+                                                   judge=request.get("judge"), online=request.get("online") is True,
+                                                   **options))
+                        return
+                    result = evaluate_generation(case if shared is not None else selected_cases[key], source, selected_search,
                                                  selected_ranker, online=request.get("online") is True,
-                                                 strategy=request.get("strategy", "paragraph"),
-                                                 reranker_name=request.get("reranker", "bge"), k=request.get("k", 10),
-                                                 base_reference=source != "v2" or requested_dataset == "base")
+                                                 generate_only=request.get("generate_only") is True,
+                                                 **options)
                     self.respond(result)
                     return
                 if self.path in ("/api/route", "/api/noise"):
@@ -547,7 +634,7 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                             for _, selected_search, _ in ragas_sets.values():
                                 selected_search._client = None
                     except (ValueError, OSError):
-                        self.respond({"error": "Проверьте AWS_BEARER_TOKEN_BEDROCK в .env."}, 400)
+                        self.respond({"error": "Проверьте BEDROCK_KEY в .env."}, 400)
                         return
                     self.respond({"ok": True})
                     return
