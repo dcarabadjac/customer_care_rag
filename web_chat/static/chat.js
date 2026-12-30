@@ -8,6 +8,40 @@ const reset = document.querySelector("#reset");
 const send = document.querySelector("#send");
 const status = document.querySelector("#status");
 let busy = false;
+const settingsPanel = document.querySelector("#settings");
+let defaults;
+const numeric = new Set(["candidate_depth", "top_k", "per_subquestion"]);
+
+function readSettings() {
+  return Object.fromEntries([...settingsPanel.querySelectorAll("select[name]")].map((el) =>
+    [el.name, numeric.has(el.name) ? Number(el.value) : el.value]));
+}
+
+function applyDefaults() {
+  if (!defaults) return;
+  for (const el of settingsPanel.querySelectorAll("select[name]")) {
+    el.value = String(defaults[el.name]);
+  }
+}
+
+send.disabled = true;
+fetch("/api/settings").then((response) => {
+  if (!response.ok) throw new Error("settings");
+  return response.json();
+}).then((data) => {
+  defaults = data.defaults;
+  const model = document.querySelector("#model");
+  for (const name of data.models) {
+    const option = document.createElement("option");
+    option.value = option.textContent = name;
+    model.append(option);
+  }
+  applyDefaults();
+  send.disabled = false;
+}).catch(() => {
+  status.textContent = "Не удалось загрузить настройки. Обновите страницу.";
+});
+document.querySelector("#defaults").addEventListener("click", applyDefaults);
 
 function addMessage(kind, author, text, sources = []) {
   const message = document.createElement("article");
@@ -43,7 +77,7 @@ function addMessage(kind, author, text, sources = []) {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const text = question.value.trim();
-  if (busy || !text) return;
+  if (busy || !defaults || !text) return;
 
   busy = true;
   send.disabled = true;
@@ -58,7 +92,7 @@ form.addEventListener("submit", async (event) => {
     const response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: text }),
+      body: JSON.stringify({ question: text, settings: readSettings() }),
     });
     const result = await response.json();
     if (!response.ok) {

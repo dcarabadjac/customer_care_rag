@@ -7,9 +7,11 @@ import logging
 import os
 from contextlib import ExitStack
 from tempfile import TemporaryDirectory
-from dataclasses import asdict
+from dataclasses import asdict, fields
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from .settings import ChatSettings, model_choices
 
 STATIC = Path(__file__).with_name("static")
 ASSETS = {
@@ -38,6 +40,9 @@ def create_handler(answer):
             self.respond(status, "application/json; charset=utf-8", data)
 
         def do_GET(self):
+            if self.path == "/api/settings":
+                self.respond_json(200, {"defaults": asdict(ChatSettings()), "models": model_choices()})
+                return
             asset = ASSETS.get(self.path)
             if asset is None:
                 self.respond_json(404, {"error": "Страница не найдена."})
@@ -66,10 +71,19 @@ def create_handler(answer):
                 return
 
             try:
-                result = asdict(answer(question))
+                raw_settings = payload.get("settings", {})
+                if not isinstance(raw_settings, dict) or set(raw_settings) - {f.name for f in fields(ChatSettings)}:
+                    raise ValueError("Некорректные настройки чата.")
+                settings = ChatSettings(**raw_settings)
+            except (ValueError, TypeError):
+                self.respond_json(400, {"error": "Проверьте настройки Retriever и Generation."})
+                return
+
+            try:
+                result = asdict(answer(question, settings))
             except Exception as exc:
                 logging.error("Chat request failed (%s)", type(exc).__name__)
-                self.respond_json(502, {"error": "Не удалось получить ответ. Проверьте подключение к Qdrant, коллекцию и настройки OpenAI."})
+                self.respond_json(502, {"error": "Не удалось получить ответ. Проверьте Qdrant, коллекцию и настройки Bedrock или выбранной модели."})
                 return
             self.respond_json(200, result)
 
@@ -78,53 +92,23 @@ def create_handler(answer):
 
 def main():
     from dotenv import load_dotenv
-    from langchain_openai import ChatOpenAI
-
-    from embedding.providers import DEFAULT_MODEL, MODELS, create_embeddings
-    from pipeline import answer_from_qdrant
+    from embedding.providers import COHERE_MODEL, MODELS
+    from .decomposed import ChatPipeline
 
     load_dotenv()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--qdrant-url", default=os.getenv("QDRANT_URL", "http://127.0.0.1:6333"))
-    parser.add_argument("--collection", default=os.getenv("QDRANT_COLLECTION"))
-    parser.add_argument("--embedding-model", choices=MODELS, default=DEFAULT_MODEL)
+    parser.add_argument("--collection", default=os.getenv("QDRANT_COLLECTION", "chunks_semantic_080_bedrock_cohere_v4"))
+    parser.add_argument("--embedding-model", choices=MODELS, default=COHERE_MODEL)
     parser.add_argument("--aws-region", help="AWS region for Amazon Bedrock")
-    parser.add_argument("--chat-model", default=os.getenv("OPENAI_CHAT_MODEL", "gpt-4.1-mini"))
-    parser.add_argument("--decompose", action="store_true",
-                        help="Use the default decomposed hybrid search pipeline")
-    parser.add_argument("--legacy-search", action="store_true",
-                        help="Use the original single-query search pipeline")
-    parser.add_argument("--reranker", choices=("bge", "cohere"), default="bge",
-                        help="Reranker for general subquestions (cohere uses paid Bedrock requests)")
     args = parser.parse_args()
-    if args.decompose and args.legacy_search:
-        parser.error("--decompose and --legacy-search cannot be used together")
-    if not args.collection:
-        parser.error("set QDRANT_COLLECTION or pass --collection")
-    if not os.getenv("OPENAI_API_KEY"):
-        parser.error("set OPENAI_API_KEY in the environment or in .env")
-
-    embeddings = None if not args.legacy_search else create_embeddings(
-        args.embedding_model, aws_region=args.aws_region,
-        openai_options={"request_timeout": 30, "max_retries": 0},
-    )
-    chat_model = ChatOpenAI(model=args.chat_model, timeout=30, max_retries=0)
-
-    def answer(question):
-        return answer_from_qdrant(
-            question,
-            qdrant_url=args.qdrant_url,
-            collection_name=args.collection,
-            embedding_model=embeddings,
-            chat_model=chat_model,
-        )
+    if not os.getenv("BEDROCK_KEY"):
+        parser.error("set BEDROCK_KEY in the environment or in .env")
 
     with ExitStack() as stack:
-        if not args.legacy_search:
-            from .decomposed import make_answer
-            directory = stack.enter_context(TemporaryDirectory())
-            answer = make_answer(args, chat_model, directory)
+        directory = stack.enter_context(TemporaryDirectory())
+        answer = ChatPipeline(args, directory)
         try:
             server = ThreadingHTTPServer(("127.0.0.1", args.port), create_handler(answer))
         except OSError as exc:

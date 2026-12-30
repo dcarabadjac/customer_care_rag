@@ -13,6 +13,29 @@
     <button id="reset" type="button" class="secondary" disabled>Новый чат</button>
   </header>
   <main>
+    <details id="settings" class="settings">
+      <summary>Настройки RAG</summary>
+      <fieldset>
+        <legend>Retriever</legend>
+        <div class="settings-grid">
+          <label>Pipeline <select name="pipeline"><option value="decomposed">Decomposed</option><option value="standard">Standard</option></select></label>
+          <label>Reranker <select name="reranker"><option value="cohere">Cohere</option><option value="bge">BGE (локальный)</option></select></label>
+          <label>Режим rerank <select name="rerank_mode"><option value="on">Всегда</option><option value="llm">По маршруту LLM</option><option value="off">Выключен</option></select></label>
+          <label>Candidate depth <select name="candidate_depth"><option>10</option><option>20</option><option>30</option><option>50</option></select></label>
+          <label>Top-K <select name="top_k"><option>5</option><option>10</option></select></label>
+          <label>Чанков на подвопрос <select name="per_subquestion"><option>5</option><option>10</option></select></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Generation</legend>
+        <div class="settings-grid">
+          <label>Модель <select name="model" id="model"></select></label>
+          <label>Промпт <select name="prompt"><option value="standard">Standard</option><option value="strict">Strict</option></select></label>
+        </div>
+      </fieldset>
+      <button id="defaults" type="button" class="restore">Восстановить лучшую стратегию</button>
+      <p class="shortcut">По умолчанию R4 · semantic_080, hybrid Stanza + LLM, Cohere. Коллекция и embedding задаются при запуске.</p>
+    </details>
     <section id="welcome">
       <h1>Customer care assistant</h1>
       <p>Задайте вопрос по банковским документам. Под ответом появятся использованные источники и номера страниц.</p>

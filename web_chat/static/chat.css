@@ -58,3 +58,12 @@ textarea { flex: 1; min-width: 0; max-height: 30dvh; resize: vertical; padding: 
   .compose-row { align-items: stretch; flex-direction: column; }
   #send { align-self: end; }
 }
+
+.settings { margin: 0 0 1.5rem; padding: .8rem 1rem; border: 1px solid var(--border); border-radius: .9rem; background: white; }
+.settings summary { color: #21467a; }
+.settings fieldset { border: 0; padding: .6rem 0; margin: .4rem 0; min-width: 0; }
+.settings legend { font-weight: 650; }
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: .7rem 1rem; }
+.settings label { margin: 0; min-width: 0; }
+.settings select { display: block; width: 100%; margin-top: .25rem; padding: .5rem; font: inherit; color: inherit; background: white; border: 1px solid var(--border); border-radius: .5rem; }
+.restore { border-color: var(--border); background: #f2f6fb; color: #21467a; }
