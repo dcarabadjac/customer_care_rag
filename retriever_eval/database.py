@@ -30,9 +30,10 @@ def _normalize(text):
     return " ".join(unicodedata.normalize("NFC", text).casefold().split())
 
 
-@lru_cache(maxsize=1)
-def _semantic_080_records():
-    path = Path("parsed/chunks-semantic-080.jsonl")
+@lru_cache(maxsize=2)
+def _semantic_records(strategy):
+    filename = {"semantic": "chunks-semantic.jsonl", "semantic_080": "chunks-semantic-080.jsonl"}[strategy]
+    path = Path("parsed") / filename
     if not path.is_file():
         return None
     by_source = defaultdict(list)
@@ -45,12 +46,12 @@ def _semantic_080_records():
     return by_source
 
 
-def _add_semantic_080(cases):
-    records = _semantic_080_records()
+def _add_semantic(cases, strategy):
+    records = _semantic_records(strategy)
     if records is None:
         return
     for case in cases.values():
-        if "semantic_080" in case["expected_chunks"]:
+        if strategy in case["expected_chunks"]:
             continue
         pages = set(case["expected_pages"])
         evidence = [_normalize(fragment) for fragment in case["evidence"]]
@@ -62,7 +63,7 @@ def _add_semantic_080(cases):
             if ids:
                 references.append({"id": chunk["id"], "pages": chunk["metadata"]["pages"],
                                    "evidence_ids": ids, "text": chunk["embedding_text"]})
-        case["expected_chunks"]["semantic_080"] = references
+        case["expected_chunks"][strategy] = references
 
 
 def _restore_chunk_text(strategy, chunk):
@@ -123,7 +124,8 @@ class QuestionDB:
                     "SELECT * FROM expected_chunks ORDER BY rowid"):
                 reference = dict(json.loads(metadata), id=chunk, evidence_ids=json.loads(evidence))
                 cases[key]["expected_chunks"][strategy].append(_restore_chunk_text(strategy, reference))
-            _add_semantic_080(cases)
+            for strategy in ("semantic", "semantic_080"):
+                _add_semantic(cases, strategy)
             return cases
 
     @staticmethod

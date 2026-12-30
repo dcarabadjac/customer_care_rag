@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 class GeneratedAnswer:
     text: str
     sources: tuple[ContextSource, ...]
+    invalid_citations: tuple[str, ...] = ()
 
 
 def generate_answer(
@@ -51,9 +52,11 @@ def generate_answer(
     sources_by_label = {source.label: source for source in context.sources}
     labels = dict.fromkeys(re.findall(r"\[[0-9]+\]", answer))
     cited_sources = []
+    invalid_citations = []
     for label in labels:
         if label not in sources_by_label:
-            raise ValueError(f"Unknown citation: {label}")
+            invalid_citations.append(label)
+            continue
         cited_sources.append(sources_by_label[label])
 
-    return GeneratedAnswer(text=answer, sources=tuple(cited_sources))
+    return GeneratedAnswer(text=answer, sources=tuple(cited_sources), invalid_citations=tuple(invalid_citations))

@@ -33,12 +33,13 @@
       <p>Сравнение стратегий чанкинга на одном наборе вопросов.</p>
     </header>
     <nav class="view-nav" aria-label="Разделы тестирования">
+      <button id="ragas-view" type="button" aria-pressed="false">Retriever</button>
+      <button id="gen-view" type="button" aria-pressed="false" aria-controls="gen-panel">Generation</button>
+      <button id="retrieval-gen-view" type="button" aria-pressed="false" aria-controls="gen-panel">Retrieval + Generation</button>
       <button id="question-view" type="button" aria-pressed="true">Вопросы</button>
       <button id="statistics-view" type="button" aria-pressed="false">Общая статистика</button>
       <button id="rrf-view" type="button" aria-pressed="false">RRF Inspection</button>
       <button id="noise-view" type="button" aria-pressed="false" aria-controls="noise-panel">Устойчивость к шуму</button>
-      <button id="ragas-view" type="button" aria-pressed="false">Retriever · RAGAS</button>
-      <button id="gen-view" type="button" aria-pressed="false" aria-controls="gen-panel">Generation · RAGAS</button>
       <button id="architecture-view" type="button" aria-pressed="false">Схема ретривера</button>
     </nav>
     <section id="ragas-panel" hidden>
@@ -69,12 +70,13 @@
             <div class="gen-grid">
             <label>Режим<select id="gen-mode"><option value="evaluate">Генерация и метрики</option><option value="generate">Только генерация</option></select></label>
             <label>Промпт генератора<select id="gen-prompt"><option value="standard">Стандартный</option><option value="strict">Строгий · только по вопросу</option></select></label>
+            <label id="gen-gold-strategy-label">Чанкинг эталонов<select id="gen-gold-strategy"></select></label>
             <label>Генератор<select id="gen-generator"><option value="global.openai.gpt-6-luna">GPT-6 Luna</option><option value="eu.anthropic.claude-sonnet-4-6">Claude Sonnet 4.6</option><option value="eu.anthropic.claude-opus-4-6-v1">Claude Opus 4.6</option><option value="global.openai.gpt-6.3-astra">GPT-6.3 Astra</option><option value="global.anthropic.claude-opus-5-6">Claude Opus 5.6</option></select></label>
             <label>Судья<select id="gen-judge"><option value="global.openai.gpt-6-luna">GPT-6 Luna</option><option value="eu.anthropic.claude-sonnet-4-6">Claude Sonnet 4.6</option><option value="eu.anthropic.claude-opus-4-6-v1">Claude Opus 4.6</option><option value="global.openai.gpt-6.3-astra">GPT-6.3 Astra</option><option value="global.anthropic.claude-opus-5-6">Claude Opus 5.6</option></select></label>
             </div>
           </fieldset>
           <fieldset id="gen-retriever-settings"><legend>Retriever Settings</legend></fieldset>
-          <input type="hidden" id="gen-source" value="v2">
+          <input type="hidden" id="gen-source" value="gold">
           <label>Начать с вопроса<select id="gen-question"></select></label>
           <p id="gen-note" class="muted"></p>
           <label><input type="checkbox" id="gen-online"> Разрешить платные API для этого прогона</label>
@@ -103,9 +105,10 @@
           <label>Количество чанков<select id="gen-chart-k"><option value="both">Top-5 и Top-10</option><option value="5">Top-5</option><option value="10">Top-10</option></select></label>
         </div>
         <div id="gen-chart"></div>
-        <p class="muted">Среднее каждой метрики рассчитывается по доступным оценкам; их число может различаться. Decomposed передаёт генератору все чанки выбранного Top-K.</p>
+        <button type="button" id="gen-save-radar">Сохранить радар · SVG</button>
+        <p class="muted" id="gen-chart-note">Среднее каждой метрики рассчитывается по доступным оценкам; их число может различаться.</p>
       </section>
-      <section class="panel">
+      <section class="panel" id="gen-model-comparison">
         <h2>Сравнение моделей из кеша</h2>
         <button type="button" id="gen-compare-models">Показать сравнение</button>
         <p id="gen-model-status" class="muted" role="status"></p>

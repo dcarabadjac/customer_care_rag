@@ -467,7 +467,11 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                 try:
                     requested_dataset = parse_qs(url.query).get("dataset", ["base"])[0]
                     selected_cases = ragas_sets.get(requested_dataset, (None, None, None))[0]
-                    self.respond(list_questions("multi" if requested_dataset in ragas_sets else requested_dataset, selected_cases))
+                    questions = list_questions("multi" if requested_dataset in ragas_sets else requested_dataset, selected_cases)
+                    gold_cases = selected_cases if requested_dataset in ragas_sets else cases if requested_dataset == "base" else {}
+                    self.respond([dict(q, gold_strategies=[s for s, chunks in
+                                  gold_cases.get(q["id"], {}).get("expected_chunks", {}).items() if chunks])
+                                  for q in questions])
                 except ValueError as exc:
                     self.respond({"error": str(exc)}, 400)
                 except (sqlite3.Error, OSError):
@@ -517,7 +521,7 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                 self.respond({"error": "Маршрут не найден."}, 404)
 
         def do_POST(self):
-            if self.path not in ("/api/ragas-retriever", "/api/generation", "/api/search", "/api/rrf", "/api/prepare-batch", "/api/reload-aws", "/api/statistics", "/api/unload-reranker", "/api/route", "/api/noise"):
+            if self.path not in ("/api/ragas-retriever", "/api/generation", "/api/generation/factual-trace", "/api/search", "/api/rrf", "/api/prepare-batch", "/api/reload-aws", "/api/statistics", "/api/unload-reranker", "/api/route", "/api/noise"):
                 self.respond({"error": "Маршрут не найден."}, 404)
                 return
             if self.headers.get_content_type() != "application/json":
@@ -566,14 +570,15 @@ def create_handler(cases, collections, searches, default_model, database=None, *
                         config = None
                     if shared is not None:
                         pass
-                    elif source == "v2" and requested_dataset != "base":
+                    elif source in ("v2", "gold") and requested_dataset != "base":
                         selected_cases, selected_search, selected_ranker = ragas_sets.get(requested_dataset, (None, None, None))
                     elif source != "v2" or requested_dataset == "base":
                         selected_cases, selected_search, selected_ranker = cases, searches[COHERE_MODEL][1536], reranker
                     else:
                         raise ValueError
                     if not database or not selected_cases or key not in selected_cases or source not in ("gold", "retrieved", "v2"):
-                        raise ValueError
+                        self.respond({"error": "Вопрос или набор данных недоступен для Generation."}, 400)
+                        return
                     options = dict(strategy=config.strategy if config else request.get("strategy", "paragraph"),
                                    reranker_name=config.reranker if config else request.get("reranker", "bge"),
                                    k=config.top_k if config else request.get("k", 10), retriever_config=config,

@@ -27,6 +27,49 @@ class GenerationTest(TestCase):
             self.assertEqual(bool(result.get("passages")), source == "gold")
         self.search.assert_not_called()
 
+    def test_gold_uses_all_reference_chunks_without_search_or_truncation(self):
+        self.case["expected_chunks"]["paragraph"] = [
+            dict(id="a", text="A" * 9000, pages=[1]),
+            dict(id="b", text="Second reference passage", pages=[2]),
+        ]
+        context, passages, route = context_for(self.case, "gold", self.search, None)
+        self.assertEqual([p["id"] for p in passages], ["a", "b"])
+        self.assertIn("A" * 9000, context.text)
+        self.assertIsNone(route)
+        self.search.assert_not_called()
+
+    def test_gold_chunking_is_selected_and_cached_separately(self):
+        self.case["expected_chunks"]["semantic_080"] = [dict(id="s", text="Semantic", pages=[2])]
+        result = evaluate_generation(self.case, "gold", self.search, None, strategy="semantic_080")
+        self.assertEqual([p["id"] for p in result["passages"]], ["s"])
+        missing = evaluate_generation(self.case, "gold", self.search, None, strategy="sliding_window")
+        self.assertIn("нет эталонных чанков", missing["error"])
+
+    @patch("retriever_eval.database._semantic_records")
+    def test_semantic_gold_matches_document_pages_and_evidence(self, records):
+        from retriever_eval.database import _add_semantic
+        records.return_value = {"doc": [
+            ({"id": "s", "embedding_text": "fact", "metadata": {"pages": [2]}}, {2}, "fact"),
+            ({"id": "other", "embedding_text": "fact", "metadata": {"pages": [3]}}, {3}, "fact"),
+        ]}
+        case = dict(expected_chunks={}, expected_document="doc", expected_pages=[2], evidence=["fact"])
+        _add_semantic({"q": case}, "semantic")
+        self.assertEqual([c["id"] for c in case["expected_chunks"]["semantic"]], ["s"])
+        self.assertEqual(case["expected_chunks"]["semantic"][0]["evidence_ids"], [1])
+
+    @patch("retriever_eval.generation_eval.generate", side_effect=ValueError("Unknown citation: [9]"))
+    def test_unknown_citation_is_reported(self, generate):
+        result = evaluate_generation(self.case, "gold", self.search, None, online=True)
+        self.assertIn("отсутствующий чанк [9]", result["error"])
+
+    @patch("retriever_eval.generation_eval.generate", return_value="One [2]")
+    def test_invalid_citation_is_saved_as_warning(self, generate):
+        result = evaluate_generation(self.case, "gold", self.search, None, online=True, generate_only=True)
+        self.assertEqual(result["answer"], "One [2]")
+        self.assertEqual(result["invalid_citations"], ["[2]"])
+        cached = evaluate_generation(self.case, "gold", self.search, None, generate_only=True)
+        self.assertEqual(cached["answer"], result["answer"])
+
     @patch("retriever_eval.generation_eval.generate", return_value="One [1]")
     @patch("retriever_eval.generation_eval.judge_key")
     def test_generate_only_saves_without_judge_or_metrics(self, judge_key, generate):

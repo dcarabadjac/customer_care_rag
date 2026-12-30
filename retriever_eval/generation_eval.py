@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 import math
 import os
+import re
 import sqlite3
 from threading import Lock
 from types import SimpleNamespace
@@ -18,6 +19,11 @@ from embedding.providers import COHERE_MODEL
 from .router import route_batch
 
 LOCK = Lock()
+
+
+def invalid_citations(answer, passages):
+    labels = {p["label"] for p in passages}
+    return list(dict.fromkeys(label for label in re.findall(r"\[[0-9]+\]", answer) if label not in labels))
 FACTUAL_MODES = {
     "factual_correctness": "f1",
     "factual_precision": "precision",
@@ -65,13 +71,15 @@ def reference_for(case, *, base=False):
     return None
 
 
-def context_for(case, source, search, reranker):
+def context_for(case, source, search, reranker, strategy="paragraph"):
     question, key = case["question"], case["id"]
     route = None
     if source == "gold":
+        if not case.get("expected_chunks", {}).get(strategy):
+            raise ValueError("Для выбранного чанкинга нет эталонных чанков.")
         chunks = [SimpleNamespace(id=c["id"], embedding_text=c["text"],
                   metadata={"source": case["expected_document"], "pages": c["pages"]})
-                  for c in case["expected_chunks"]["paragraph"]]
+                  for c in case["expected_chunks"][strategy]]
     else:
         route = route_batch(search.database, {key: question})["routes"][key]
         hits = search(question, "paragraph", "hybrid_stanza_llm", question_id=key,
@@ -79,7 +87,7 @@ def context_for(case, source, search, reranker):
         if route == "general":
             hits = reranker.rank(question, hits, 5)
         chunks = [SimpleNamespace(**h["chunk"]) for h in hits[:5]]
-    context = build_context([SimpleNamespace(chunk=c) for c in chunks], max_chars=8000)
+    context = build_context([SimpleNamespace(chunk=c) for c in chunks], max_chars=None if source == "gold" else 8000)
     texts = {c.id: c.embedding_text for c in chunks}
     passages = [dict(label=s.label, id=s.chunk_id, source=s.source, pages=list(s.pages),
                      text=texts[s.chunk_id]) for s in context.sources]
@@ -218,11 +226,17 @@ def evaluate_generation(case, source, search, reranker, *, online=False, generat
         except Exception as exc:
             detail = provider_error_detail(exc) or type(exc).__name__
             return dict(model=model, judge=judge, scores={}, error=f"Ошибка Retriever · {detail}.")
+    if source == "gold" and not case.get("expected_chunks", {}).get(strategy):
+        return dict(model=model, judge=judge, scores={}, error="Для выбранного чанкинга нет эталонных чанков.")
     signature = [1, source, case["question"], model, judge, EMBEDDING, 1536, "search_query", "ragas-0.4.4",
-                 case["expected_chunks"]["paragraph"] if source == "gold" else
+                 case["expected_chunks"][strategy] if source == "gold" else
                  ([strategy, reranker_name, v2[2], v2[1], f"top{k}-unlimited-v2"] if source == "v2" else
                   [search.collections["paragraph"], search.embedding_model, search.dimensions,
                    search.qdrant_url, os.getenv("OPENAI_ROUTER_MODEL")])]
+    if source == "gold":
+        signature.append("all-reference-chunks-v1")
+        if strategy != "paragraph":
+            signature.append(strategy)
     if ".openai." in model:
         aws_region = os.getenv("BEDROCK_REGION") or "eu-north-1"
     signature.extend([aws_region or "eu-north-1", os.getenv("BEDROCK_REGION") or "eu-north-1"])
@@ -278,7 +292,7 @@ def evaluate_generation(case, source, search, reranker, *, online=False, generat
         required = {"faithfulness", "relevancy"} | (set(FACTUAL_MODES) if reference else set())
         if not online or (generate_only and result.get("answer")) or (not generate_only and required <= result["scores"].keys()):
             if not row and source == "gold":
-                result["passages"] = context_for(case, source, search, reranker)[1]
+                result["passages"] = context_for(case, source, search, reranker, strategy)[1]
             if not row and source == "v2":
                 result["passages"] = v2[1]
             return result
@@ -286,7 +300,7 @@ def evaluate_generation(case, source, search, reranker, *, online=False, generat
         try:
             if "answer" not in result:
                 stage = "Получение контекста"
-                context, passages, route = (v2[0], v2[1], "decomposed") if source == "v2" else context_for(case, source, search, reranker)
+                context, passages, route = (v2[0], v2[1], "decomposed") if source == "v2" else context_for(case, source, search, reranker, strategy)
                 result.update(passages=passages, route=route)
                 if not passages:
                     return dict(result, error="Нет чанков для генерации.")
@@ -296,6 +310,7 @@ def evaluate_generation(case, source, search, reranker, *, online=False, generat
                                                 system_instructions=CLAUDE_STRICT_INSTRUCTIONS)
                 else:
                     result["answer"] = generate(case["question"], context, model, aws_region)
+                result["invalid_citations"] = invalid_citations(result["answer"], passages)
                 save()
             if generate_only:
                 return result
@@ -309,6 +324,14 @@ def evaluate_generation(case, source, search, reranker, *, online=False, generat
         except Exception as exc:
             if type(exc).__name__ == "IncompleteOutputException":
                 return dict(result, error=f"{stage} — ответ судьи обрезан. Увеличьте RAGAS_JUDGE_MAX_TOKENS и повторите оценку.")
+            if isinstance(exc, ValueError):
+                message = str(exc)
+                if message.startswith("Unknown citation: ") and message.removeprefix("Unknown citation: ").strip("[]").isdigit():
+                    label = message.removeprefix("Unknown citation: ")
+                    return dict(result, error=f"{stage} — модель сослалась на отсутствующий чанк {label}. Повторите генерацию.")
+                if message in ("Укажите BEDROCK_KEY.", "Ответ Claude обрезан по лимиту токенов.",
+                               "Claude вернул пустой ответ."):
+                    return dict(result, error=f"{stage} — {message}")
             detail = provider_error_detail(exc)
             if detail:
                 return dict(result, error=f"{stage} — {type(exc).__name__} · {detail}.")

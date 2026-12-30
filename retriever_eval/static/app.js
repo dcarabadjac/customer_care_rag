@@ -271,9 +271,11 @@ function changeView(view) {
   const ragas = view === "ragas";
   elements["ragas-panel"].hidden = !ragas;
   elements["ragas-view"].setAttribute("aria-pressed", String(ragas));
-  const generation = view === "generation";
+  const generation = view === "generation" || view === "retrieval-generation";
   elements["gen-panel"].hidden = !generation;
-  elements["gen-view"].setAttribute("aria-pressed", String(generation));
+  elements["gen-view"].setAttribute("aria-pressed", String(view === "generation"));
+  elements["retrieval-gen-view"].setAttribute("aria-pressed", String(view === "retrieval-generation"));
+  if (generation) elements["gen-view"].dispatchEvent(new CustomEvent("generation-source", {detail:view === "generation" ? "gold" : "v2"}));
   elements.workbench.hidden = diagram || noise || generation || ragas;
   elements["architecture-view"].setAttribute("aria-pressed", String(diagram));
   if (diagram || location.hash === "#architecture") {
@@ -1659,13 +1661,24 @@ function setupGeneration(cases) {
     if (!supportsStrict) get("prompt").value = "standard";
     get("judge").disabled = generateOnly;
     get("run").textContent = (get("online").checked ? (generateOnly ? "Сгенерировать" : "Оценить") : "Только кеш") + " (" + count + ")";
-    get("strategy").disabled = get("pipeline").disabled = get("source").value !== "v2";
-    get("dataset").disabled = get("run-k").disabled = get("source").value !== "v2";
+    const gold = get("source").value === "gold";
+    if (gold && !get("gold-strategy").value) get("run").disabled = true;
+    get("gold-strategy-label").hidden = !gold;
+    get("gold-strategy").disabled = !gold;
+    const settings = elements["gen-retriever-settings"];
+    settings.querySelector("legend").textContent = gold ? "Набор вопросов" : "Retriever Settings";
+    for (const label of settings.querySelectorAll(".gen-grid > label")) {
+      const name = label.querySelector("[data-retriever-control]")?.dataset.retrieverControl;
+      label.hidden = gold && !["dataset", "limit"].includes(name);
+    }
+    elements["gen-model-comparison"].hidden = gold;
+    get("strategy").disabled = get("pipeline").disabled = gold;
+    get("run-k").disabled = gold;
     get("summary").hidden = get("source").value === "v2" || generateOnly;
     get("note").textContent = get("source").value === "v2"
       ? "Generation использует настройки Retriever. При Online недостающая выдача будет построена и сохранена."
-      : get("source").value === "gold"
-      ? "Проверка генерации на размеченных абзацах. Поиск и Qdrant не требуются."
+      : gold
+      ? "Генератор получает эталонные чанки выбранной стратегии. Поиск и реранкер не вызываются."
       : "Cohere v4 · 1536 · Paragraph · Hybrid RRF k=1 · LLM Router · BGE Top-20 для general. В ответ попадает до 5 чанков и 8000 символов.";
   }
   function reset() {
@@ -1677,7 +1690,9 @@ function setupGeneration(cases) {
     update();
   }
   function filter() {
-    candidates = get("source").value === "v2" ? v2Cases : cases;
+    candidates = get("source").value === "gold"
+      ? v2Cases.filter(c => c.gold_strategies?.includes(get("gold-strategy").value))
+      : v2Cases;
     get("question").replaceChildren(...candidates.map(c => new Option(c.id + " · " + c.question, c.id)));
     reset();
   }
@@ -1762,7 +1777,7 @@ function setupGeneration(cases) {
         const data = await rootRequest("/api/generation/factual-trace", {method:"POST", headers:{"Content-Type":"application/json"},
           body:JSON.stringify({id:c.id, source, k, online, judge:judge.value, ...modelOptions(), dataset:get("dataset").value,
             retriever_config:source === "v2" ? readRetrieverSettings("gen", k) : undefined,
-            strategy:get("strategy").value, reranker:get("reranker").value})});
+            strategy:source === "gold" ? get("gold-strategy").value : get("strategy").value, reranker:get("reranker").value})});
         output.replaceChildren();
         if (Number.isFinite(data.score)) output.append(node("p", "F1 · " + fmt(data.score)));
         if (data.error) output.append(node("p", data.error, "error"));
@@ -1794,6 +1809,8 @@ function setupGeneration(cases) {
         (result.route ? " · " + result.route : ""), "muted"),
       node("p", result.answer || "Ответа в кеше пока нет."));
     if (result.error) card.append(node("p", result.error, "error"));
+    if (result.invalid_citations?.length) card.append(node("p",
+      "Ссылки на отсутствующие чанки: " + result.invalid_citations.join(", ") + ". Ответ сохранён.", "error"));
     if (result.passages?.length) {
       const context = node("details");
       context.append(node("summary", "Контекст · " + result.passages.length));
@@ -1806,6 +1823,15 @@ function setupGeneration(cases) {
     }
     if (result.answer && get("mode").value !== "generate") appendFactualTrace(card, c, get("source").value);
     get("results").append(card);
+    if (get("source").value === "gold" && get("mode").value !== "generate") {
+      chartResults.push({case:c, scores:result.scores || {}});
+      const choice = get("chart-question").value;
+      get("chart-question").replaceChildren(new Option("Среднее по вопросам", "average"),
+        ...chartResults.map(item => new Option(item.case.id + " · " + item.case.question, item.case.id)));
+      get("chart-question").value = choice || "average";
+      get("chart-panel").hidden = false;
+      drawChart();
+    }
   }
   function modelRadar(data) {
     const axes = [["Faithfulness", "faithfulness"], ["Relevancy", "relevancy"],
@@ -1868,6 +1894,21 @@ function setupGeneration(cases) {
     finally { button.disabled = false; }
   };
   function drawChart() {
+    const gold = get("source").value === "gold";
+    get("chart-k").closest("label").hidden = gold;
+    get("chart-note").textContent = "Среднее каждой метрики рассчитывается по доступным оценкам; их число может различаться." +
+      (gold ? " Генерация использует эталонные чанки." : " Decomposed передаёт генератору чанки выбранного Top-K.");
+    if (gold) {
+      const selected = get("chart-question").value;
+      const items = selected === "average" ? chartResults : chartResults.filter(item => item.case.id === selected);
+      const scores = {};
+      for (const key of Object.keys(metrics)) {
+        const values = items.map(item => item.scores[key]).filter(Number.isFinite);
+        scores[key] = values.length ? values.reduce((a,b) => a+b, 0) / values.length : null;
+      }
+      get("chart").replaceChildren(modelRadar({series:[{label:"Эталонные чанки", scores}]}));
+      return;
+    }
     const k = get("chart-k").value, selected = get("chart-question").value;
     const items = selected === "average" ? chartResults : chartResults.filter(item => item.case.id === selected);
     function dataFor(topK) {
@@ -1892,6 +1933,8 @@ function setupGeneration(cases) {
       const result = byK[k], detail = node("details");
       detail.append(node("summary", "Top-" + k + " · ответ и контекст"), node("p", result.answer || "Ответа в кеше пока нет."));
       if (result.error) detail.append(node("p", result.error, "error"));
+      if (result.invalid_citations?.length) detail.append(node("p",
+        "Ссылки на отсутствующие чанки: " + result.invalid_citations.join(", ") + ". Ответ сохранён.", "error"));
       for (const p of result.passages || []) {
         const article = node("article");
         article.append(node("small", p.label + " " + p.source + " · стр. " + p.pages.join(", "), "muted"), node("p", p.text));
@@ -1931,6 +1974,30 @@ function setupGeneration(cases) {
     table.append(head, body); get("table").replaceChildren(table); get("table-panel").hidden = false;
   }
   get("chart-question").onchange = get("chart-k").onchange = drawChart;
+  get("save-radar").onclick = () => {
+    const original = get("chart").querySelector("svg");
+    if (!original) return;
+    const copy = original.cloneNode(true);
+    const sourceNodes = [original, ...original.querySelectorAll("*")];
+    const targetNodes = [copy, ...copy.querySelectorAll("*")];
+    sourceNodes.forEach((element, index) => {
+      const style = getComputedStyle(element);
+      for (const property of ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity",
+        "stroke-dasharray", "opacity", "font-family", "font-size", "font-weight", "text-anchor"]) {
+        targetNodes[index].style.setProperty(property, style.getPropertyValue(property));
+      }
+    });
+    copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    copy.setAttribute("width", "1050");
+    copy.setAttribute("height", "810");
+    const blob = new Blob([new XMLSerializer().serializeToString(copy)], {type:"image/svg+xml;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "generation-radar-" + get("chart-question").value + ".svg";
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
   async function rootRequest(url, options) {
     const response = await fetch(url, options), data = await response.json();
     if (!response.ok) throw new Error(data.error || "Ошибка запроса.");
@@ -1944,8 +2011,15 @@ function setupGeneration(cases) {
       const data = await rootRequest("/api/ragas-retriever?dataset=" + encodeURIComponent(get("dataset").value));
       if (seq !== datasetRequest) return;
       v2Cases = data;
-      if (get("source").value === "v2") filter();
-    } catch (error) { if (seq === datasetRequest && get("source").value === "v2") get("status").textContent = error.message; }
+      const previous = get("gold-strategy").value;
+      const names = {paragraph:"Paragraph", section:"Section", section_with_parent:"Section with parent", sliding_window:"Sliding window",
+        semantic:"Semantic 0.78", semantic_080:"Semantic 0.8 + заголовок"};
+      const available = Object.keys(names).filter(s => data.some(c => c.gold_strategies?.includes(s)));
+      get("gold-strategy").replaceChildren(...available.map(s => new Option(
+        names[s] + " · " + data.filter(c => c.gold_strategies?.includes(s)).length + "/" + data.length, s)));
+      if (available.includes(previous)) get("gold-strategy").value = previous;
+      filter();
+    } catch (error) { if (seq === datasetRequest) get("status").textContent = error.message; }
   }
   get("source").onchange = filter;
   get("dataset").onchange = () => {
@@ -1955,6 +2029,7 @@ function setupGeneration(cases) {
   };
   get("strategy").onchange = get("reranker").onchange = get("size").onchange = get("question").onchange = reset;
   get("generator").onchange = get("judge").onchange = get("run-k").onchange = get("prompt").onchange = reset;
+  get("gold-strategy").onchange = filter;
   document.addEventListener("retriever-settings-changed", event => {
     if (event.detail === "gen") reset();
   });
@@ -1973,6 +2048,7 @@ function setupGeneration(cases) {
     get("chart-k").value = runKs.length === 2 ? "both" : String(runKs[0]);
     stopped = false;
     get("controls").disabled = get("run").disabled = true;
+    elements["gen-view"].disabled = elements["retrieval-gen-view"].disabled = true;
     get("stop").disabled = false;
     get("results").replaceChildren();
     chartResults = []; get("chart-panel").hidden = get("table-panel").hidden = true;
@@ -2009,8 +2085,9 @@ function setupGeneration(cases) {
           if (error) { get("status").textContent = c.id + " · " + error; return; }
           continue;
         }
-        const data = await request("/api/generation", {method:"POST", headers:{"Content-Type":"application/json"},
-          body: JSON.stringify({id:c.id, source, online, generate_only:generateOnly, ...modelOptions()})});
+        const data = await rootRequest("/api/generation", {method:"POST", headers:{"Content-Type":"application/json"},
+          body: JSON.stringify({id:c.id, source, online, generate_only:generateOnly, dataset:get("dataset").value,
+            strategy:get("gold-strategy").value, ...modelOptions()})});
         results.push(data);
         display(c, data, results);
         if (data.error) { get("status").textContent = c.id + " · " + data.error; return; }
@@ -2021,11 +2098,19 @@ function setupGeneration(cases) {
       get("status").textContent = error.message;
     } finally {
       get("controls").disabled = get("online").checked = false;
+      elements["gen-view"].disabled = elements["retrieval-gen-view"].disabled = false;
       get("stop").disabled = true;
       update();
     }
   };
   get("view").onclick = () => changeView("generation");
+  elements["retrieval-gen-view"].onclick = () => changeView("retrieval-generation");
+  elements["gen-view"].addEventListener("generation-source", event => {
+    if (get("source").value === event.detail) return;
+    get("source").value = event.detail;
+    reset();
+    filter();
+  });
   filter();
   loadDataset();
 }
